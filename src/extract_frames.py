@@ -149,11 +149,8 @@ def main():
         out_dir.mkdir(parents=True, exist_ok=True)
 
         if not video_path.exists():
-            print(f"[!] Introuvable, ignorée: {video_path}")
-            # on la marque quand même "faite" pour ne pas boucler dessus à
-            # chaque relance si le fichier reste manquant
-            mark_done(progress_path, key)
-            continue
+            print(f"[!] Introuvable, ignorée (sera retentée au prochain lancement): {video_path}")
+            continue    
 
         faces = extract_from_video(mtcnn, video_path, args.frame_stride,
                                     args.max_frames_per_video, args.image_size)
