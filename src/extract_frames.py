@@ -1,18 +1,24 @@
 """
-extract_frames.py
-------------------
-STEP 1 de l'article (Pokroy & Egorov 2021) : on baisse la fréquence de la
-vidéo (on ne garde qu'une frame toutes les N), on détecte le visage avec
-MTCNN, on le recadre, et on sauvegarde chaque visage comme une image JPG.
+extract_frames.py (avec reprise automatique)
+-----------------------------------------------
+Même logique que la version précédente (STEP 1 de l'article : baisser la
+fréquence de la vidéo, détecter+recadrer le visage, sauvegarder en JPG),
+mais avec deux ajouts pour gérer les interruptions (GPU quota Colab, etc.) :
 
-Chaque image de sortie est nommée :
-    <split>/<label>/<video_id>__f<frame_idx>.jpg
-ce qui permet, au moment de l'évaluation, de regrouper les frames par
-video_id pour reconstituer une prédiction par vidéo (STEP 5 de l'article).
+1. REPRISE : un fichier <dst>/.progress.csv retient chaque vidéo déjà
+   traitée avec succès (split, label, video_id). Au relancement, ces
+   vidéos sont sautées automatiquement. La progression est écrite APRÈS
+   chaque vidéo (pas à la fin), donc rien n'est perdu si le script est
+   interrompu en cours de route.
 
-Usage:
+2. --device cpu : force l'exécution sur CPU, utile quand le quota GPU
+   gratuit de Colab est épuisé. C'est plus lent (MTCNN tourne moins vite),
+   mais ça continue de fonctionner sans bloquer le projet.
+
+Usage (identique à avant, + reprise automatique) :
     python extract_frames.py --manifest ../manifest.csv --dst ../data_frames \
-        --frame_stride 30 --max_frames_per_video 15 --image_size 224
+        --frame_stride 30 --max_frames_per_video 15 --image_size 224 \
+        --device cpu
 """
 
 import argparse
@@ -26,8 +32,27 @@ from PIL import Image
 from tqdm import tqdm
 
 
-def get_device():
-    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+def get_device(requested: str):
+    if requested == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(requested)
+
+
+def load_progress(progress_path: Path):
+    """Retourne un set de clés "split/label/video_id" déjà traitées."""
+    done = set()
+    if progress_path.exists():
+        with open(progress_path, newline="") as f:
+            for row in csv.reader(f):
+                if row:
+                    done.add(tuple(row))
+    return done
+
+
+def mark_done(progress_path: Path, key):
+    """Ajoute une ligne au fichier de progression (écriture immédiate)."""
+    with open(progress_path, "a", newline="") as f:
+        csv.writer(f).writerow(key)
 
 
 def crop_face(mtcnn, frame_rgb, margin=0.2):
@@ -76,15 +101,22 @@ def main():
                          help="CSV produit par prepare_data.py")
     parser.add_argument("--dst", type=str, required=True,
                          help="Dossier de sortie (aura train/val/test/real|fake/)")
-    parser.add_argument("--frame_stride", type=int, default=30,
-                         help="On garde 1 frame toutes les N (article: 30)")
-    parser.add_argument("--max_frames_per_video", type=int, default=15,
-                         help="Nombre max de frames (visages) gardés par vidéo")
+    parser.add_argument("--frame_stride", type=int, default=30)
+    parser.add_argument("--max_frames_per_video", type=int, default=15)
     parser.add_argument("--image_size", type=int, default=224)
+    parser.add_argument("--device", type=str, default="auto",
+                         choices=["auto", "cpu", "cuda"],
+                         help="'cpu' pour forcer le CPU si le quota GPU est épuisé")
+    parser.add_argument("--no_resume", action="store_true",
+                         help="Ignore le fichier de progression et retraite tout")
     args = parser.parse_args()
 
-    device = get_device()
+    device = get_device(args.device)
     print(f"Device: {device}")
+    if device.type == "cpu":
+        print("Mode CPU: plus lent, mais ça continue de fonctionner "
+              "sans dépendre du quota GPU.")
+
     mtcnn = MTCNN(image_size=args.image_size, margin=0, keep_all=False,
                   post_process=False, device=device)
 
@@ -92,19 +124,35 @@ def main():
         rows = list(csv.DictReader(f))
 
     dst_root = Path(args.dst)
+    dst_root.mkdir(parents=True, exist_ok=True)
+    progress_path = dst_root / ".progress.csv"
+
+    done_keys = set() if args.no_resume else load_progress(progress_path)
+    if done_keys:
+        print(f"Reprise: {len(done_keys)} vidéos déjà traitées, seront sautées.")
+
     stats = {}
+    n_skipped = 0
 
     for row in tqdm(rows, desc="Vidéos"):
         video_path = Path(row["video_path"])
         label = "fake" if int(row["label"]) == 1 else "real"
         split = row["split"]
         video_id = video_path.stem
+        key = (split, label, video_id)
+
+        if key in done_keys:
+            n_skipped += 1
+            continue
 
         out_dir = dst_root / split / label
         out_dir.mkdir(parents=True, exist_ok=True)
 
         if not video_path.exists():
             print(f"[!] Introuvable, ignorée: {video_path}")
+            # on la marque quand même "faite" pour ne pas boucler dessus à
+            # chaque relance si le fichier reste manquant
+            mark_done(progress_path, key)
             continue
 
         faces = extract_from_video(mtcnn, video_path, args.frame_stride,
@@ -114,12 +162,16 @@ def main():
             out_path = out_dir / f"{video_id}__f{frame_idx}.jpg"
             face.save(out_path)
 
-        key = (split, label)
-        stats[key] = stats.get(key, 0) + len(faces)
+        mark_done(progress_path, key)  # écrit tout de suite, pas à la fin
 
-    print("\nRésumé (nombre de frames/visages extraits) :")
+        stat_key = (split, label)
+        stats[stat_key] = stats.get(stat_key, 0) + len(faces)
+
+    print(f"\n{n_skipped} vidéos déjà traitées ont été sautées (reprise).")
+    print("Nouvelles frames extraites lors de cette exécution :")
     for (split, label), n in sorted(stats.items()):
         print(f"  {split}/{label}: {n} images")
+    print(f"\nProgression totale sauvegardée dans {progress_path}")
 
 
 if __name__ == "__main__":
