@@ -37,15 +37,22 @@ def main():
             if not folder.exists():
                 continue
             for jpg in folder.glob("*.jpg"):
-                # Nouveau format attendu : "<method>__<video_id>__f<idx>.jpg"
-                # (l'ancien format "<video_id>__f<idx>.jpg", sans method,
-                # est ambigu pour les fake FF++ car plusieurs méthodes
-                # partagent le même video_id -- ces fichiers ne peuvent
-                # pas être backfillés en confiance et sont ignorés ici).
                 parts = jpg.stem.split("__")
-                if len(parts) != 3 or not parts[-1].startswith("f"):
+                if len(parts) == 3 and parts[-1].startswith("f"):
+                    # Nouveau format : "<method>__<video_id>__f<idx>.jpg"
+                    method, video_id, _frame = parts
+                elif len(parts) == 2 and parts[-1].startswith("f") and label == "real":
+                    # Ancien format "<video_id>__f<idx>.jpg", SANS ambiguïté
+                    # uniquement pour "real" : une seule méthode possible
+                    # (youtube), donc pas de risque de collision entre
+                    # méthodes comme c'est le cas pour "fake".
+                    video_id, _frame = parts
+                    method = "youtube"
+                else:
+                    # Ancien format sous "fake" : ambigu (plusieurs méthodes
+                    # partagent le même video_id), donc on ne peut pas
+                    # backfiller ces fichiers en confiance -- ignorés.
                     continue
-                method, video_id, _frame = parts
                 done_keys.add((split, label, method, video_id))
 
     with open(progress_path, "w", newline="") as f:
