@@ -61,6 +61,7 @@ def main():
 
     # --- Vidéos réelles ---
     real_videos = find_videos(root, [
+        "original/*.mp4",
         "original_sequences/youtube/c23/videos/*.mp4",
         "original_sequences/*/c23/videos/*.mp4",  # fallback si arborescence légèrement différente
     ])
@@ -76,7 +77,9 @@ def main():
     # --- Vidéos fake, équilibrées par méthode ---
     fake_entries = []  # (path, method)
     for method in args.fake_methods:
-        vids = find_videos(root, [f"manipulated_sequences/{method}/c23/videos/*.mp4"])
+        vids = find_videos(root, [
+          f"{method}/*.mp4",
+          f"manipulated_sequences/{method}/c23/videos/*.mp4"],)
         if len(vids) == 0:
             print(f"[!] Aucune vidéo trouvée pour la méthode {method}, ignorée.")
             continue
