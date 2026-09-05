@@ -32,17 +32,20 @@ from collections import defaultdict
 from pathlib import Path
 
 
-def parse_frame_filename(jpg_path):
+def parse_frame_filename(jpg_path, label=None):
     """Retourne (method, video_id) depuis 'method__video_id__f<idx>.jpg'.
-    Renvoie (None, None) si le nom ne suit pas ce format (ancien format
-    sans method, par ex.)."""
+    Gère aussi l'ancien format 'video_id__f<idx>.jpg' pour label == 'real'
+    (sans ambiguïté possible car une seule méthode source: youtube).
+    Renvoie (None, None) si le nom ne suit aucun de ces formats."""
     parts = jpg_path.stem.split("__")
     if len(parts) >= 3 and parts[-1].startswith("f"):
         method = parts[0]
         video_id = "__".join(parts[1:-1])
         return method, video_id
+    if len(parts) == 2 and parts[-1].startswith("f") and label == "real":
+        video_id = parts[0]
+        return "youtube", video_id
     return None, None
-
 
 def main():
     parser = argparse.ArgumentParser()
@@ -67,7 +70,7 @@ def main():
             if not folder.exists():
                 continue
             for jpg in folder.glob("*.jpg"):
-                method, video_id = parse_frame_filename(jpg)
+                method, video_id = parse_frame_filename(jpg, label=label)
                 if method is None:
                     n_ignored += 1
                     continue
