@@ -93,25 +93,44 @@ def main():
 
     print(f"Réel: {len(real_videos)} vidéos | Fake: {len(fake_entries)} vidéos")
 
-    def split_list(items):
-        random.shuffle(items)
-        n = len(items)
-        n_test = int(n * args.test_frac)
-        n_val = int(n * args.val_frac)
-        n_train = n - n_val - n_test
-        return (["train"] * n_train + ["val"] * n_val + ["test"] * n_test)
+    def stratified_split(entries, val_frac, test_frac):
+        """
+        entries: liste de (path, label, method)
+        Calcule le split INDÉPENDAMMENT pour chaque groupe (label, method),
+        pour garantir que CHAQUE méthode (Deepfakes/Face2Face/FaceSwap/
+        NeuralTextures/youtube) soit représentée dans train/val/test dans
+        les bonnes proportions. Corrige un bug précédent où le split était
+        calculé globalement puis réappliqué dans l'ordre original des
+        entrées (non mélangé), ce qui faisait tomber des méthodes entières
+        dans un seul split.
+        """
+        groups = {}
+        for idx, (_path, label, method) in enumerate(entries):
+            groups.setdefault((label, method), []).append(idx)
+
+        splits = [None] * len(entries)
+        for _key, idxs in groups.items():
+            random.shuffle(idxs)
+            n = len(idxs)
+            n_test = int(n * test_frac)
+            n_val = int(n * val_frac)
+            n_train = n - n_val - n_test
+            for i in idxs[:n_train]:
+                splits[i] = "train"
+            for i in idxs[n_train:n_train + n_val]:
+                splits[i] = "val"
+            for i in idxs[n_train + n_val:]:
+                splits[i] = "test"
+        return splits
 
     real_items = [(str(v), 0, "youtube") for v in real_videos]
     fake_items = [(str(v), 1, m) for v, m in fake_entries]
+    all_items = real_items + fake_items
 
-    real_splits = split_list(real_items.copy())
-    fake_splits = split_list(fake_items.copy())
+    all_splits = stratified_split(all_items, args.val_frac, args.test_frac)
 
-    rows = []
-    for (path, label, method), split in zip(real_items, real_splits):
-        rows.append((path, label, method, split))
-    for (path, label, method), split in zip(fake_items, fake_splits):
-        rows.append((path, label, method, split))
+    rows = [(path, label, method, split)
+            for (path, label, method), split in zip(all_items, all_splits)]
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

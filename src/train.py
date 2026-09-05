@@ -85,7 +85,17 @@ def main():
     model = build_model(args.model, pretrained=True, dropout=args.dropout,
                          freeze_backbone=args.freeze_backbone).to(device)
 
-    criterion = nn.BCEWithLogitsLoss()
+    # Dataset déséquilibré (~3x plus de fake que de real) : on pondère la
+    # classe positive (label=1=fake) pour éviter que le modèle ne prédise
+    # "fake" par défaut. pos_weight = n_real / n_fake (compte sur le train
+    # uniquement, jamais sur val/test pour ne pas biaiser l'évaluation).
+    n_real = sum(1 for _, y, _ in train_set.samples if y == 0) if hasattr(train_set, "samples") else None
+    if n_real is not None:
+        n_fake = len(train_set) - n_real
+        pos_weight = torch.tensor(n_real / max(n_fake, 1), device=device)
+    else:
+        pos_weight = None
+    criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
     optimizer = torch.optim.Adam(
         filter(lambda p: p.requires_grad, model.parameters()), lr=args.lr
     )
