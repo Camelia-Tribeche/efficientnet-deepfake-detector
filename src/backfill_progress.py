@@ -37,8 +37,16 @@ def main():
             if not folder.exists():
                 continue
             for jpg in folder.glob("*.jpg"):
-                video_id = jpg.stem.split("__f")[0]
-                done_keys.add((split, label, video_id))
+                # Nouveau format attendu : "<method>__<video_id>__f<idx>.jpg"
+                # (l'ancien format "<video_id>__f<idx>.jpg", sans method,
+                # est ambigu pour les fake FF++ car plusieurs méthodes
+                # partagent le même video_id -- ces fichiers ne peuvent
+                # pas être backfillés en confiance et sont ignorés ici).
+                parts = jpg.stem.split("__")
+                if len(parts) != 3 or not parts[-1].startswith("f"):
+                    continue
+                method, video_id, _frame = parts
+                done_keys.add((split, label, method, video_id))
 
     with open(progress_path, "w", newline="") as f:
         writer = csv.writer(f)

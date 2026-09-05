@@ -138,8 +138,14 @@ def main():
         video_path = Path(row["video_path"])
         label = "fake" if int(row["label"]) == 1 else "real"
         split = row["split"]
+        method = row["method"]  # ex: Deepfakes/Face2Face/FaceSwap/NeuralTextures/youtube
         video_id = video_path.stem
-        key = (split, label, video_id)
+        # IMPORTANT: FaceForensics++ réutilise les mêmes noms de fichiers
+        # (ex. 003_000.mp4) dans CHAQUE dossier de méthode fake. Sans le
+        # "method" dans la clé et dans le nom de fichier, des vidéos
+        # différentes étaient confondues (sautées à tort) et leurs frames
+        # s'écrasaient les unes les autres sur le disque.
+        key = (split, label, method, video_id)
 
         if key in done_keys:
             n_skipped += 1
@@ -149,17 +155,14 @@ def main():
         out_dir.mkdir(parents=True, exist_ok=True)
 
         if not video_path.exists():
-            print(f"[!] Introuvable, ignorée: {video_path}")
-            # on la marque quand même "faite" pour ne pas boucler dessus à
-            # chaque relance si le fichier reste manquant
-            mark_done(progress_path, key)
+            print(f"[!] Introuvable, ignorée (sera retentée au prochain lancement): {video_path}")
             continue
 
         faces = extract_from_video(mtcnn, video_path, args.frame_stride,
                                     args.max_frames_per_video, args.image_size)
 
         for frame_idx, face in faces:
-            out_path = out_dir / f"{video_id}__f{frame_idx}.jpg"
+            out_path = out_dir / f"{method}__{video_id}__f{frame_idx}.jpg"
             face.save(out_path)
 
         mark_done(progress_path, key)  # écrit tout de suite, pas à la fin
