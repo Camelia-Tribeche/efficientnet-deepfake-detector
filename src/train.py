@@ -67,6 +67,7 @@ def main():
     parser.add_argument("--num_workers", type=int, default=2)
     parser.add_argument("--out", type=str, default="../outputs/model.pt")
     parser.add_argument("--patience", type=int, default=4)
+    parser.add_argument("--resume", type=str, default=None, help="Chemin vers un checkpoint 'last' pour reprendre l'entraînement")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -106,11 +107,24 @@ def main():
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
+    start_epoch = 1
     history = {"train_loss": [], "train_acc": [], "val_loss": [], "val_acc": []}
     best_val_loss = float("inf")
     epochs_no_improve = 0
 
-    for epoch in range(1, args.epochs + 1):
+    last_path = out_path.with_name(out_path.stem + "_last.pt")
+    if args.resume and Path(args.resume).exists():
+        ckpt = torch.load(args.resume, map_location=device)
+        model.load_state_dict(ckpt["model_state"])
+        optimizer.load_state_dict(ckpt["optimizer_state"])
+        scheduler.load_state_dict(ckpt["scheduler_state"])
+        start_epoch = ckpt["epoch"] + 1
+        best_val_loss = ckpt["best_val_loss"]
+        epochs_no_improve = ckpt["epochs_no_improve"]
+        history = ckpt["history"]
+        print(f"Reprise depuis l'epoch {start_epoch} (checkpoint: {args.resume})")
+
+    for epoch in range(start_epoch, args.epochs + 1):
         t0 = time.time()
         train_loss, train_acc = run_epoch(model, train_loader, criterion,
                                            optimizer, device, train=True)
@@ -127,7 +141,18 @@ def main():
         print(f"Epoch {epoch}/{args.epochs} ({dt:.0f}s) | "
               f"train_loss={train_loss:.4f} train_acc={train_acc:.4f} | "
               f"val_loss={val_loss:.4f} val_acc={val_acc:.4f}")
-
+        torch.save({
+            "model_state": model.state_dict(),
+            "optimizer_state": optimizer.state_dict(),
+            "scheduler_state": scheduler.state_dict(),
+            "epoch": epoch,
+            "best_val_loss": best_val_loss,
+            "epochs_no_improve": epochs_no_improve,
+            "history": history,
+            "model_name": args.model,
+            "image_size": args.image_size,
+            "dropout": args.dropout,
+        }, last_path)
         if val_loss < best_val_loss:
             best_val_loss = val_loss
             epochs_no_improve = 0
