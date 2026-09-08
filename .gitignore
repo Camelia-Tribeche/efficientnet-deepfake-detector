@@ -1,9 +1,8 @@
-# Notebooks d'entraînement (pas encore prêts à être publiés)
-notebooks/
+
 
 # Données et sorties générées (frames, modèles, manifest)
 data_frames/
-manifest.csv
+
 outputs/*
 !outputs/.gitkeep
 
