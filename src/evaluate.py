@@ -97,10 +97,12 @@ def load_model(checkpoint_path, device):
 def evaluate_checkpoint(checkpoint_path, data_frames_root, device, out_dir, batch_size=32):
     model, ckpt = load_model(checkpoint_path, device)
     image_size = ckpt.get("image_size", 224)
+    grayscale = ckpt.get("grayscale", False)
     name = ckpt["model_name"]
 
     test_set = DeepfakeFrameDataset(Path(data_frames_root) / "test",
-                                     image_size=image_size, train=False)
+                                     image_size=image_size, train=False,
+                                     grayscale=grayscale)
     test_loader = DataLoader(test_set, batch_size=batch_size, shuffle=False,
                               num_workers=2)
 
