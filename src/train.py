@@ -13,9 +13,11 @@ Usage:
 
 import argparse
 import json
+import random
 import time
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -25,7 +27,17 @@ from dataset import get_split_datasets
 from model import build_model
 
 
-def run_epoch(model, loader, criterion, optimizer, device, train=True):
+def set_seed(seed: int):
+    """Reproductibilité : mêmes résultats d'un run à l'autre pour un même
+    seed (important pour comparer équitablement RGB vs grayscale, ou
+    différentes valeurs de patience/weight_decay)."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+
+def run_epoch(model, loader, criterion, optimizer, device, train=True, grad_clip=1.0):
     model.train() if train else model.eval()
     total_loss, total_correct, total_n = 0.0, 0, 0
 
@@ -41,6 +53,13 @@ def run_epoch(model, loader, criterion, optimizer, device, train=True):
 
         if train:
             loss.backward()
+            if grad_clip and grad_clip > 0:
+                # Limite la norme du gradient : évite les mises à jour trop
+                # brutales (loss qui explose) sur des batches "difficiles",
+                # stabilise l'entraînement sans agir sur la capacité du
+                # modèle (donc n'a pas d'effet anti-overfitting direct,
+                # mais évite les échecs d'entraînement).
+                torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
             optimizer.step()
 
         preds = (torch.sigmoid(logits) > 0.5).float()
@@ -58,23 +77,46 @@ def main():
                               "(sortie de extract_frames.py)")
     parser.add_argument("--model", type=str, default="efficientnet_b0",
                          choices=["efficientnet_b0", "resnet18"])
-    parser.add_argument("--image_size", type=int, default=224)
-    parser.add_argument("--epochs", type=int, default=15)
+    parser.add_argument("--image_size", type=int, default=224,
+                         help="Les frames sont déjà extraites en 224x224 ; "
+                              "une valeur plus petite (160/128/64) redimensionne "
+                              "à la volée, pas besoin de relancer extract_frames.py")
+    parser.add_argument("--epochs", type=int, default=300,
+                         help="Plafond d'epochs. Avec l'early stopping actif, "
+                              "l'entraînement s'arrête généralement bien avant : "
+                              "mettre 300-500 ici est sans danger, ça ne veut pas "
+                              "dire que 300-500 epochs seront réellement joués.")
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-4)
-    parser.add_argument("--dropout", type=float, default=0.4)
+    parser.add_argument("--weight_decay", type=float, default=1e-4,
+                         help="Régularisation L2 (AdamW) contre l'overfitting")
+    parser.add_argument("--dropout", type=float, default=0.5,
+                         help="Probabilité de dropout dans la tête de classification")
+    parser.add_argument("--grad_clip", type=float, default=1.0,
+                         help="Norme max du gradient (0 pour désactiver)")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--grayscale", action="store_true",
+                         help="Force les images en niveaux de gris (3 canaux dupliqués) "
+                              "au lieu de RGB, pour comparer les deux (Q2 encadrant)")
     parser.add_argument("--freeze_backbone", action="store_true")
     parser.add_argument("--num_workers", type=int, default=2)
     parser.add_argument("--out", type=str, default="../outputs/model.pt")
-    parser.add_argument("--patience", type=int, default=4)
+    parser.add_argument("--patience", type=int, default=15,
+                         help="Early stopping: epochs sans amélioration du val_loss "
+                              "avant arrêt. 4 était trop bas (voir remarque encadrant #3).")
+    parser.add_argument("--scheduler_patience", type=int, default=4,
+                         help="Epochs sans amélioration avant que le scheduler ne "
+                              "réduise le LR (doit rester < --patience pour avoir "
+                              "une chance de réduire le LR avant l'arrêt).")
     parser.add_argument("--resume", type=str, default=None, help="Chemin vers un checkpoint 'last' pour reprendre l'entraînement")
     args = parser.parse_args()
 
+    set_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"Device: {device}")
+    print(f"Device: {device}  |  seed={args.seed}")
 
     train_set, val_set, _test_set = get_split_datasets(
-        args.data_frames_root, image_size=args.image_size
+        args.data_frames_root, image_size=args.image_size, grayscale=args.grayscale
     )
     print(f"train={len(train_set)} frames  val={len(val_set)} frames")
 
@@ -97,11 +139,16 @@ def main():
     else:
         pos_weight = None
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
-    optimizer = torch.optim.Adam(
-        filter(lambda p: p.requires_grad, model.parameters()), lr=args.lr
+    # AdamW (et non Adam) : le weight_decay y est un vrai découplage L2,
+    # contrairement à Adam où il se mélange à l'estimation du moment (bug
+    # connu, cf. papier "Decoupled Weight Decay Regularization"). C'était
+    # annoncé dans le dernier commit mais jamais réellement appliqué.
+    optimizer = torch.optim.AdamW(
+        filter(lambda p: p.requires_grad, model.parameters()),
+        lr=args.lr, weight_decay=args.weight_decay,
     )
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode="min", factor=0.5, patience=2
+        optimizer, mode="min", factor=0.5, patience=args.scheduler_patience
     )
 
     out_path = Path(args.out)
@@ -127,9 +174,11 @@ def main():
     for epoch in range(start_epoch, args.epochs + 1):
         t0 = time.time()
         train_loss, train_acc = run_epoch(model, train_loader, criterion,
-                                           optimizer, device, train=True)
+                                           optimizer, device, train=True,
+                                           grad_clip=args.grad_clip)
         val_loss, val_acc = run_epoch(model, val_loader, criterion,
-                                       optimizer, device, train=False)
+                                       optimizer, device, train=False,
+                                       grad_clip=args.grad_clip)
         scheduler.step(val_loss)
 
         history["train_loss"].append(train_loss)
@@ -152,6 +201,7 @@ def main():
             "model_name": args.model,
             "image_size": args.image_size,
             "dropout": args.dropout,
+            "grayscale": args.grayscale,
         }, last_path)
         if val_loss < best_val_loss:
             best_val_loss = val_loss
@@ -161,6 +211,7 @@ def main():
                 "model_name": args.model,
                 "image_size": args.image_size,
                 "dropout": args.dropout,
+                "grayscale": args.grayscale,
             }, out_path)
             print(f"  -> nouveau meilleur modèle sauvegardé dans {out_path}")
         else:
