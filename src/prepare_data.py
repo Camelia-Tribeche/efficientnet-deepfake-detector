@@ -50,8 +50,8 @@ def main():
                          help="Nombre de vidéos fake à garder PAR méthode "
                               "(donc total fake ~= n_fake_per_method x nb_methodes)")
     parser.add_argument("--fake_methods", nargs="+", default=DEFAULT_FAKE_METHODS)
-    parser.add_argument("--val_frac", type=float, default=0.15)
-    parser.add_argument("--test_frac", type=float, default=0.15)
+    parser.add_argument("--val_frac", type=float, default=0.10)
+    parser.add_argument("--test_frac", type=float, default=0.10)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out", type=str, default="../manifest.csv")
     args = parser.parse_args()

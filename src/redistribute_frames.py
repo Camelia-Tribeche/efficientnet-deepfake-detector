@@ -51,8 +51,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dst", required=True, help="Dossier data_frames existant")
     parser.add_argument("--manifest", required=True, help="manifest.csv à mettre à jour")
-    parser.add_argument("--val_frac", type=float, default=0.15)
-    parser.add_argument("--test_frac", type=float, default=0.15)
+    parser.add_argument("--val_frac", type=float, default=0.10)
+    parser.add_argument("--test_frac", type=float, default=0.10)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--dry_run", action="store_true",
                          help="Affiche ce qui serait fait sans déplacer les fichiers")
