@@ -1,27 +1,37 @@
 """
-extract_frames.py (avec reprise / resume)
--------------------------------------------
+extract_frames.py (reprise via progress.csv + --device cpu)
+----------------------------------------------------------------
 STEP 1 de l'article (Pokroy & Egorov 2021) : on baisse la fréquence de la
 vidéo (on ne garde qu'une frame toutes les N), on détecte le visage avec
 MTCNN, on le recadre, et on sauvegarde chaque visage comme une image JPG.
 
 Chaque image de sortie est nommée :
     <split>/<label>/<video_id>__f<frame_idx>.jpg
-ce qui permet, au moment de l'évaluation, de regrouper les frames par
-video_id pour reconstituer une prédiction par vidéo (STEP 5 de l'article).
+(inchangé — compatible avec les frames déjà extraites précédemment).
 
-NOUVEAU : reprise automatique (resume)
-    Avant de traiter une vidéo, le script vérifie si des fichiers
-    "<video_id>__f*.jpg" existent déjà dans le dossier de sortie
-    correspondant. Si oui, la vidéo est considérée comme déjà traitée et
-    est sautée. Ça permet de relancer EXACTEMENT LA MÊME commande après
-    une déconnexion Colab sans perdre le travail déjà fait, ni dupliquer
-    des frames.
-    Utilisez --force pour ignorer ce comportement et tout retraiter.
+REPRISE : fichier de progression, pas un scan du dossier de sortie
+    Un fichier <dst>/.progress.csv retient chaque vidéo déjà traitée avec
+    succès (split, label, video_id), écrit ligne par ligne juste APRÈS
+    que ses frames aient été sauvegardées (jamais avant). Au relancement,
+    ces vidéos sont sautées automatiquement.
+
+    Pourquoi pas un scan de dossier (glob/iterdir) comme avant : sur
+    Google Drive, la liste d'un dossier contenant des dizaines de
+    milliers de fichiers s'est révélée peu fiable (listing parfois
+    incomplet). Un petit fichier CSV à lire est beaucoup plus sûr,
+    quelle que soit la taille du dossier de sortie.
+
+    Utilisez --no_resume pour ignorer le fichier de progression et tout
+    retraiter (ex: si vous avez changé --frame_stride ou --image_size).
+
+--device cpu : force l'exécution sur CPU, utile quand le quota GPU
+    gratuit (Colab/Kaggle) est épuisé. Plus lent, mais permet de
+    continuer à avancer sans attendre.
 
 Usage:
     python extract_frames.py --manifest ../manifest.csv --dst ../data_frames \
-        --frame_stride 30 --max_frames_per_video 15 --image_size 224
+        --frame_stride 30 --max_frames_per_video 15 --image_size 224 \
+        --device cpu
 """
 
 import argparse
@@ -35,8 +45,28 @@ from PIL import Image
 from tqdm import tqdm
 
 
-def get_device():
-    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+def get_device(requested: str):
+    if requested == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(requested)
+
+
+def load_progress(progress_path: Path):
+    """Retourne un set de clés (split, label, video_id) déjà traitées."""
+    done = set()
+    if progress_path.exists():
+        with open(progress_path, newline="") as f:
+            for row in csv.reader(f):
+                if row:
+                    done.add(tuple(row))
+    return done
+
+
+def mark_done(progress_path: Path, key):
+    """Ajoute une ligne au fichier de progression (écriture immédiate,
+    APRÈS que les frames aient été sauvegardées sur disque)."""
+    with open(progress_path, "a", newline="") as f:
+        csv.writer(f).writerow(key)
 
 
 def crop_face(mtcnn, frame_rgb, margin=0.2):
@@ -79,20 +109,6 @@ def extract_from_video(mtcnn, video_path, frame_stride, max_frames, image_size):
     return faces
 
 
-def scan_done_video_ids(out_dir):
-    """Scanne out_dir UNE SEULE FOIS et retourne l'ensemble des video_id
-    déjà traités. Beaucoup plus rapide qu'un glob() par vidéo, surtout
-    sur Google Drive où chaque appel glob() est lent et où le dossier de
-    sortie peut contenir des dizaines de milliers de fichiers."""
-    if not out_dir.exists():
-        return set()
-    done = set()
-    for p in out_dir.iterdir():
-        if p.suffix == ".jpg" and "__f" in p.stem:
-            done.add(p.stem.split("__f")[0])
-    return done
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--manifest", type=str, required=True,
@@ -104,13 +120,19 @@ def main():
     parser.add_argument("--max_frames_per_video", type=int, default=15,
                          help="Nombre max de frames (visages) gardés par vidéo")
     parser.add_argument("--image_size", type=int, default=224)
-    parser.add_argument("--force", action="store_true",
-                         help="Retraite toutes les vidéos même si des frames "
-                              "existent déjà (désactive la reprise)")
+    parser.add_argument("--device", type=str, default="auto",
+                         choices=["auto", "cpu", "cuda"],
+                         help="'cpu' pour forcer le CPU si le quota GPU est épuisé")
+    parser.add_argument("--no_resume", action="store_true",
+                         help="Ignore le fichier de progression et retraite tout")
     args = parser.parse_args()
 
-    device = get_device()
+    device = get_device(args.device)
     print(f"Device: {device}")
+    if device.type == "cpu":
+        print("Mode CPU: plus lent, mais permet de continuer sans "
+              "dépendre du quota GPU.")
+
     mtcnn = MTCNN(image_size=args.image_size, margin=0, keep_all=False,
                   post_process=False, device=device)
 
@@ -118,40 +140,35 @@ def main():
         rows = list(csv.DictReader(f))
 
     dst_root = Path(args.dst)
+    dst_root.mkdir(parents=True, exist_ok=True)
+    progress_path = dst_root / ".progress.csv"
+
+    done_keys = set() if args.no_resume else load_progress(progress_path)
+    if done_keys:
+        print(f"Reprise: {len(done_keys)} vidéos déjà traitées, seront sautées.")
+
     stats = {}
     n_skipped = 0
     n_missing = 0
     n_processed = 0
-
-    # Pré-calcul : un scan UNIQUE par dossier de sortie (split/label) pour
-    # savoir quelles vidéos sont déjà traitées, au lieu d'un glob() par
-    # vidéo (beaucoup plus lent, surtout sur Drive avec beaucoup de fichiers).
-    print("Scan des dossiers de sortie existants (reprise)...")
-    done_ids_cache = {}  # (split, label) -> set(video_id)
-    if not args.force:
-        for split in {row["split"] for row in rows}:
-            for label in ("real", "fake"):
-                out_dir = dst_root / split / label
-                done_ids_cache[(split, label)] = scan_done_video_ids(out_dir)
-                n_done = len(done_ids_cache[(split, label)])
-                if n_done:
-                    print(f"  {split}/{label}: {n_done} vidéos déjà traitées trouvées")
 
     for row in tqdm(rows, desc="Vidéos"):
         video_path = Path(row["video_path"])
         label = "fake" if int(row["label"]) == 1 else "real"
         split = row["split"]
         video_id = video_path.stem
+        key = (split, label, video_id)
+
+        if key in done_keys:
+            n_skipped += 1
+            continue
 
         out_dir = dst_root / split / label
         out_dir.mkdir(parents=True, exist_ok=True)
 
-        if not args.force and video_id in done_ids_cache.get((split, label), set()):
-            n_skipped += 1
-            continue
-
         if not video_path.exists():
-            print(f"[!] Introuvable, ignorée: {video_path}")
+            print(f"[!] Introuvable, ignorée (sera retentée au prochain "
+                  f"lancement): {video_path}")
             n_missing += 1
             continue
 
@@ -162,22 +179,19 @@ def main():
             out_path = out_dir / f"{video_id}__f{frame_idx}.jpg"
             face.save(out_path)
 
+        mark_done(progress_path, key)  # écrit tout de suite, pas à la fin
+
         n_processed += 1
-        key = (split, label)
-        stats[key] = stats.get(key, 0) + len(faces)
+        stat_key = (split, label)
+        stats[stat_key] = stats.get(stat_key, 0) + len(faces)
 
     print(f"\nVidéos déjà traitées (sautées, reprise) : {n_skipped}")
     print(f"Vidéos introuvables sur disque : {n_missing}")
     print(f"Vidéos traitées cette fois : {n_processed}")
-
-    print("\nRésumé (nombre total de fichiers .jpg présents maintenant) :")
-    for split in sorted({row["split"] for row in rows}):
-        for label in ("real", "fake"):
-            out_dir = dst_root / split / label
-            if out_dir.exists():
-                n_files = sum(1 for _ in out_dir.glob("*.jpg"))
-                if n_files:
-                    print(f"  {split}/{label}: {n_files} images")
+    print("Nouvelles frames extraites lors de cette exécution :")
+    for (split, label), n in sorted(stats.items()):
+        print(f"  {split}/{label}: {n} images")
+    print(f"\nProgression totale sauvegardée dans {progress_path}")
 
 
 if __name__ == "__main__":
