@@ -202,6 +202,9 @@ def main():
             "image_size": args.image_size,
             "dropout": args.dropout,
             "grayscale": args.grayscale,
+            "freeze_backbone": args.freeze_backbone,
+            "weight_decay": args.weight_decay,
+            "lr": args.lr,
         }, last_path)
         if val_loss < best_val_loss:
             best_val_loss = val_loss
@@ -212,6 +215,14 @@ def main():
                 "image_size": args.image_size,
                 "dropout": args.dropout,
                 "grayscale": args.grayscale,
+                "freeze_backbone": args.freeze_backbone,
+                "weight_decay": args.weight_decay,
+                "lr": args.lr,
+                "epoch": epoch,
+                "val_loss": val_loss,
+                "val_acc": val_acc,
+                "train_loss": train_loss,
+                "train_acc": train_acc,
             }, out_path)
             print(f"  -> nouveau meilleur modèle sauvegardé dans {out_path}")
         else:
