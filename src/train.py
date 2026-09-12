@@ -37,7 +37,8 @@ def set_seed(seed: int):
     torch.cuda.manual_seed_all(seed)
 
 
-def run_epoch(model, loader, criterion, optimizer, device, train=True, grad_clip=1.0):
+def run_epoch(model, loader, criterion, optimizer, device, train=True, grad_clip=1.0,
+              label_smoothing=0.0):
     model.train() if train else model.eval()
     total_loss, total_correct, total_n = 0.0, 0, 0
 
@@ -49,7 +50,17 @@ def run_epoch(model, loader, criterion, optimizer, device, train=True, grad_clip
             optimizer.zero_grad()
 
         logits = model(x)
-        loss = criterion(logits, y)
+        # Label smoothing (train uniquement) : au lieu de cibles dures 0/1,
+        # on vise eps/2 .. 1-eps/2. Empêche BCEWithLogitsLoss de pousser les
+        # logits vers +-infini sur des exemples faciles/mémorisables, ce qui
+        # est précisément ce qui alimente la divergence du val_loss malgré
+        # un train_acc qui continue de monter (cf. epochs 15-29 du run
+        # précédent : train_acc 77%->84%, val_loss ne s'améliore plus).
+        if train and label_smoothing > 0:
+            y_smooth = y * (1 - label_smoothing) + 0.5 * label_smoothing
+        else:
+            y_smooth = y
+        loss = criterion(logits, y_smooth)
 
         if train:
             loss.backward()
@@ -134,6 +145,20 @@ def main():
                          help="LR du backbone = lr * backbone_lr_mult (LR discriminatif : "
                               "la tête, jamais pré-entraînée, apprend plus vite que le "
                               "backbone ImageNet qu'on ne veut que légèrement ajuster).")
+    parser.add_argument("--max_unfrozen_blocks", type=int, default=None,
+                         help="Plafonne le dégel progressif à N blocs backbone maximum "
+                              "(sur 9 pour EfficientNet-B0, 5 pour ResNet18). Sur le run "
+                              "précédent, le meilleur val_loss correspondait à 4/9 blocs "
+                              "dégelés ; au-delà, train_acc continue de monter (75%->84%) "
+                              "sans que val_loss ne s'améliore -> capacité excédentaire. "
+                              "None = pas de plafond (dégèle jusqu'à 9/9 ou 5/5).")
+    parser.add_argument("--label_smoothing", type=float, default=0.0,
+                         help="Adoucit les labels 0/1 en eps/2 .. 1-eps/2 avant la "
+                              "BCEWithLogitsLoss. Empêche le modèle de devenir "
+                              "sur-confiant sur des exemples d'entraînement mémorisables "
+                              "(logits -> +-infini), ce qui limite la divergence du "
+                              "val_loss même quand train_acc continue de monter. "
+                              "0.0 = désactivé (comportement d'origine). Valeur typique : 0.05-0.1.")
     args = parser.parse_args()
 
     if args.freeze_backbone and args.gradual_unfreeze:
@@ -243,6 +268,8 @@ def main():
                 n_unfrozen = 0
             else:
                 n_unfrozen = 1 + (epoch - args.warmup_epochs - 1) // args.unfreeze_every
+            if args.max_unfrozen_blocks is not None:
+                n_unfrozen = min(n_unfrozen, args.max_unfrozen_blocks)
             n_unfrozen = model.unfreeze_last_n_blocks(n_unfrozen)
             if epoch == 1 or (epoch > args.warmup_epochs and
                                (epoch - args.warmup_epochs - 1) % args.unfreeze_every == 0):
@@ -251,7 +278,8 @@ def main():
 
         train_loss, train_acc = run_epoch(model, train_loader, criterion,
                                            optimizer, device, train=True,
-                                           grad_clip=args.grad_clip)
+                                           grad_clip=args.grad_clip,
+                                           label_smoothing=args.label_smoothing)
         val_loss, val_acc = run_epoch(model, val_loader, criterion,
                                        optimizer, device, train=False,
                                        grad_clip=args.grad_clip)
@@ -285,6 +313,8 @@ def main():
             "video_aware_batches": args.video_aware_batches,
             "gradual_unfreeze": args.gradual_unfreeze,
             "backbone_lr_mult": args.backbone_lr_mult,
+            "max_unfrozen_blocks": args.max_unfrozen_blocks,
+            "label_smoothing": args.label_smoothing,
         }, last_path)
         if val_loss < best_val_loss:
             best_val_loss = val_loss
@@ -302,6 +332,8 @@ def main():
                 "video_aware_batches": args.video_aware_batches,
                 "gradual_unfreeze": args.gradual_unfreeze,
                 "backbone_lr_mult": args.backbone_lr_mult,
+                "max_unfrozen_blocks": args.max_unfrozen_blocks,
+                "label_smoothing": args.label_smoothing,
                 "epoch": epoch,
                 "val_loss": val_loss,
                 "val_acc": val_acc,
