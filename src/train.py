@@ -23,7 +23,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from dataset import get_split_datasets
+from dataset import get_split_datasets, VideoAwareBatchSampler
 from model import build_model
 
 
@@ -109,24 +109,71 @@ def main():
                               "réduise le LR (doit rester < --patience pour avoir "
                               "une chance de réduire le LR avant l'arrêt).")
     parser.add_argument("--resume", type=str, default=None, help="Chemin vers un checkpoint 'last' pour reprendre l'entraînement")
+
+    # --- Anti-overfitting (suite au diagnostic Run 1/3/4) ---
+    parser.add_argument("--frames_per_video", type=int, default=None,
+                         help="Sous-échantillonne N frames par vidéo, RE-tirées à chaque "
+                              "epoch (train uniquement). Réduit la redondance frame->frame "
+                              "d'une même vidéo qui permet au modèle de mémoriser la vidéo "
+                              "plutôt que l'artefact de manipulation. None = toutes les frames.")
+    parser.add_argument("--video_aware_batches", action="store_true",
+                         help="Construit les batches en round-robin sur les vidéos pour "
+                              "qu'un batch ne contienne (quasi) jamais deux frames de la "
+                              "même vidéo.")
+    parser.add_argument("--gradual_unfreeze", action="store_true",
+                         help="Dégèle le backbone bloc par bloc au fil des epochs au lieu "
+                              "de tout dégeler (overfitting rapide) ou tout geler "
+                              "(sous-apprentissage, cf. Run 2) d'un coup.")
+    parser.add_argument("--warmup_epochs", type=int, default=2,
+                         help="Epochs où seule la tête de classification s'entraîne avant "
+                              "de commencer à dégeler le backbone (si --gradual_unfreeze).")
+    parser.add_argument("--unfreeze_every", type=int, default=3,
+                         help="Dégèle un bloc backbone supplémentaire toutes les N epochs "
+                              "après --warmup_epochs (si --gradual_unfreeze).")
+    parser.add_argument("--backbone_lr_mult", type=float, default=0.1,
+                         help="LR du backbone = lr * backbone_lr_mult (LR discriminatif : "
+                              "la tête, jamais pré-entraînée, apprend plus vite que le "
+                              "backbone ImageNet qu'on ne veut que légèrement ajuster).")
     args = parser.parse_args()
+
+    if args.freeze_backbone and args.gradual_unfreeze:
+        raise ValueError("--freeze_backbone et --gradual_unfreeze sont incompatibles "
+                          "(le premier gèle tout en permanence, le second gère le gel lui-même).")
 
     set_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device}  |  seed={args.seed}")
 
     train_set, val_set, _test_set = get_split_datasets(
-        args.data_frames_root, image_size=args.image_size, grayscale=args.grayscale
+        args.data_frames_root, image_size=args.image_size, grayscale=args.grayscale,
+        frames_per_video=args.frames_per_video,
     )
-    print(f"train={len(train_set)} frames  val={len(val_set)} frames")
+    n_videos_train = len(train_set.by_video)
+    print(f"train={len(train_set)} frames ({n_videos_train} vidéos)  val={len(val_set)} frames"
+          + (f"  [frames_per_video={args.frames_per_video}, resample() à chaque epoch]"
+             if args.frames_per_video else ""))
 
-    train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True,
-                               num_workers=args.num_workers, pin_memory=True)
+    if args.video_aware_batches:
+        train_sampler = VideoAwareBatchSampler(train_set, batch_size=args.batch_size,
+                                                shuffle=True, seed=args.seed)
+        train_loader = DataLoader(train_set, batch_sampler=train_sampler,
+                                   num_workers=args.num_workers, pin_memory=True)
+    else:
+        train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True,
+                                   num_workers=args.num_workers, pin_memory=True)
     val_loader = DataLoader(val_set, batch_size=args.batch_size, shuffle=False,
                              num_workers=args.num_workers, pin_memory=True)
 
     model = build_model(args.model, pretrained=True, dropout=args.dropout,
                          freeze_backbone=args.freeze_backbone).to(device)
+
+    if args.gradual_unfreeze:
+        # Démarre tête seule (0 bloc backbone dégelé) ; le planning
+        # d'unfreeze est appliqué en tête de boucle d'epoch plus bas.
+        model.freeze_all_backbone()
+        n_blocks = model.num_backbone_blocks()
+        print(f"Gradual unfreeze actif : {n_blocks} blocs backbone, "
+              f"warmup={args.warmup_epochs} epochs, +1 bloc / {args.unfreeze_every} epochs")
 
     # Dataset déséquilibré (~3x plus de fake que de real) : on pondère la
     # classe positive (label=1=fake) pour éviter que le modèle ne prédise
@@ -143,9 +190,22 @@ def main():
     # contrairement à Adam où il se mélange à l'estimation du moment (bug
     # connu, cf. papier "Decoupled Weight Decay Regularization"). C'était
     # annoncé dans le dernier commit mais jamais réellement appliqué.
+    #
+    # LR discriminatif : la tête est initialisée aléatoirement (doit
+    # apprendre vite), le backbone est déjà pré-entraîné ImageNet (ne doit
+    # être qu'ajusté finement, pas réappris -> LR plus faible). On passe
+    # TOUS les paramètres à l'optimizer, même ceux actuellement gelés :
+    # un paramètre avec requires_grad=False n'accumule jamais de .grad,
+    # et AdamW/PyTorch ignore silencieusement les paramètres dont
+    # .grad is None à chaque step(). Ça permet au dégel progressif de
+    # simplement basculer requires_grad au fil des epochs SANS reconstruire
+    # l'optimizer (donc sans perdre les moments Adam déjà accumulés).
     optimizer = torch.optim.AdamW(
-        filter(lambda p: p.requires_grad, model.parameters()),
-        lr=args.lr, weight_decay=args.weight_decay,
+        [
+            {"params": model.head.parameters(), "lr": args.lr},
+            {"params": model.backbone.parameters(), "lr": args.lr * args.backbone_lr_mult},
+        ],
+        weight_decay=args.weight_decay,
     )
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
         optimizer, mode="min", factor=0.5, patience=args.scheduler_patience
@@ -173,6 +233,22 @@ def main():
 
     for epoch in range(start_epoch, args.epochs + 1):
         t0 = time.time()
+
+        # Nouveau tirage de frames par vidéo pour cette epoch (no-op si
+        # --frames_per_video n'est pas utilisé).
+        train_set.resample()
+
+        if args.gradual_unfreeze:
+            if epoch <= args.warmup_epochs:
+                n_unfrozen = 0
+            else:
+                n_unfrozen = 1 + (epoch - args.warmup_epochs - 1) // args.unfreeze_every
+            n_unfrozen = model.unfreeze_last_n_blocks(n_unfrozen)
+            if epoch == 1 or (epoch > args.warmup_epochs and
+                               (epoch - args.warmup_epochs - 1) % args.unfreeze_every == 0):
+                print(f"  [gradual_unfreeze] epoch {epoch}: {n_unfrozen}/{model.num_backbone_blocks()} "
+                      f"blocs backbone dégelés")
+
         train_loss, train_acc = run_epoch(model, train_loader, criterion,
                                            optimizer, device, train=True,
                                            grad_clip=args.grad_clip)
@@ -205,6 +281,10 @@ def main():
             "freeze_backbone": args.freeze_backbone,
             "weight_decay": args.weight_decay,
             "lr": args.lr,
+            "frames_per_video": args.frames_per_video,
+            "video_aware_batches": args.video_aware_batches,
+            "gradual_unfreeze": args.gradual_unfreeze,
+            "backbone_lr_mult": args.backbone_lr_mult,
         }, last_path)
         if val_loss < best_val_loss:
             best_val_loss = val_loss
@@ -218,6 +298,10 @@ def main():
                 "freeze_backbone": args.freeze_backbone,
                 "weight_decay": args.weight_decay,
                 "lr": args.lr,
+                "frames_per_video": args.frames_per_video,
+                "video_aware_batches": args.video_aware_batches,
+                "gradual_unfreeze": args.gradual_unfreeze,
+                "backbone_lr_mult": args.backbone_lr_mult,
                 "epoch": epoch,
                 "val_loss": val_loss,
                 "val_acc": val_acc,
