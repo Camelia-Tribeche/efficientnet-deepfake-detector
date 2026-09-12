@@ -13,12 +13,13 @@ uniquement sur le train.
 """
 
 import random
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 import torch
 from PIL import Image, ImageFilter
-from torch.utils.data import Dataset
+from torch.utils.data import Dataset, Sampler
 from torchvision import transforms
 
 
@@ -102,25 +103,60 @@ class DeepfakeFrameDataset(Dataset):
     Expose aussi video_id par item (utile pour l'agrégation vidéo à l'éval).
     """
 
-    def __init__(self, root, image_size=224, train=True, transform=None, grayscale=False):
+    def __init__(self, root, image_size=224, train=True, transform=None, grayscale=False,
+                 frames_per_video=None, seed=42):
+        """
+        frames_per_video : si fourni, à chaque appel de resample() on ne
+            garde que `frames_per_video` frames tirées au hasard par vidéo
+            (au lieu des ~15-20 frames dispo). But : avec 69k+ frames pour
+            quelques centaines/milliers de vidéos, le modèle voit beaucoup
+            de quasi-doublons (même identité/éclairage/arrière-plan) et
+            peut mémoriser la vidéo plutôt que l'artefact de manipulation.
+            Sous-échantillonner + retirer un tirage différent à chaque
+            epoch (au lieu de figer les mêmes frames) réduit cette
+            redondance sans réduire le nombre réel de vidéos vues.
+            None (défaut) = comportement d'origine, aucune limite.
+        """
         self.root = Path(root)
-        self.samples = []  # (path, label, video_id)
+        self.frames_per_video = frames_per_video
+        self._rng = random.Random(seed)
 
+        self.by_video = defaultdict(list)  # video_id -> [(path, label), ...]
         for label, cls in enumerate(("real", "fake")):
             cls_dir = self.root / cls
             if not cls_dir.exists():
                 continue
             for p in sorted(cls_dir.glob("*.jpg")):
                 video_id = p.stem.split("__f")[0]
-                self.samples.append((p, label, video_id))
+                self.by_video[video_id].append((p, label))
 
-        if len(self.samples) == 0:
+        if len(self.by_video) == 0:
             raise FileNotFoundError(
                 f"Aucune image trouvée dans {self.root}/real ou {self.root}/fake. "
                 f"Avez-vous lancé extract_frames.py ?"
             )
 
+        self.full_samples = [(p, label, vid) for vid, items in self.by_video.items()
+                              for (p, label) in items]
+        self.samples = self.full_samples  # sera écrasé par resample() si activé
+        self.resample()
+
         self.transform = transform or build_transforms(image_size, train=train, grayscale=grayscale)
+
+    def resample(self):
+        """À appeler au début de chaque epoch (train uniquement) quand
+        frames_per_video est activé : retire un nouveau sous-échantillon
+        aléatoire de frames par vidéo. No-op si frames_per_video est None."""
+        if self.frames_per_video is None:
+            self.samples = self.full_samples
+            return
+        samples = []
+        for video_id, items in self.by_video.items():
+            k = min(self.frames_per_video, len(items))
+            chosen = self._rng.sample(items, k)
+            samples.extend((p, label, video_id) for p, label in chosen)
+        self._rng.shuffle(samples)
+        self.samples = samples
 
     def __len__(self):
         return len(self.samples)
@@ -132,10 +168,67 @@ class DeepfakeFrameDataset(Dataset):
         return img, torch.tensor(label, dtype=torch.float32), video_id
 
 
-def get_split_datasets(data_frames_root, image_size=224, grayscale=False):
-    """data_frames_root doit contenir train/, val/, test/ (chacun avec real/ fake/)."""
+class VideoAwareBatchSampler(Sampler):
+    """
+    Construit les batches en tournant round-robin sur les vidéos plutôt
+    qu'en tirant les indices au hasard sur toute la liste. Résultat : tant
+    que batch_size < nombre de vidéos distinctes, un batch ne contient
+    jamais deux frames de la même vidéo -> chaque batch force le modèle à
+    comparer des vidéos différentes plutôt que de pouvoir "reconnaître"
+    une vidéo déjà vue dans le même batch.
+    Relit dataset.samples à CHAQUE epoch (via __iter__), donc reste
+    cohérent avec resample() si frames_per_video est actif.
+    """
+
+    def __init__(self, dataset, batch_size, shuffle=True, seed=42, drop_last=False):
+        self.dataset = dataset
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.drop_last = drop_last
+        self.seed = seed
+        self._epoch = 0
+
+    def __iter__(self):
+        rng = random.Random(self.seed + self._epoch)
+        self._epoch += 1
+
+        by_video = defaultdict(list)
+        for idx, (_p, _y, vid) in enumerate(self.dataset.samples):
+            by_video[vid].append(idx)
+
+        video_ids = list(by_video.keys())
+        if self.shuffle:
+            rng.shuffle(video_ids)
+            for v in video_ids:
+                rng.shuffle(by_video[v])
+
+        queues = [by_video[v] for v in video_ids]
+        order = []
+        while any(queues):
+            for q in queues:
+                if q:
+                    order.append(q.pop())
+
+        batches = [order[i:i + self.batch_size] for i in range(0, len(order), self.batch_size)]
+        if self.drop_last and batches and len(batches[-1]) < self.batch_size:
+            batches = batches[:-1]
+        if self.shuffle:
+            rng.shuffle(batches)
+        for b in batches:
+            yield b
+
+    def __len__(self):
+        n = len(self.dataset)
+        return n // self.batch_size if self.drop_last else -(-n // self.batch_size)
+
+
+def get_split_datasets(data_frames_root, image_size=224, grayscale=False, frames_per_video=None):
+    """data_frames_root doit contenir train/, val/, test/ (chacun avec real/ fake/).
+    frames_per_video ne s'applique qu'au train set (val/test gardent toutes
+    leurs frames pour une évaluation stable et comparable d'un epoch à l'autre)."""
     root = Path(data_frames_root)
-    train_set = DeepfakeFrameDataset(root / "train", image_size=image_size, train=True, grayscale=grayscale)
+    train_set = DeepfakeFrameDataset(root / "train", image_size=image_size, train=True,
+                                      grayscale=grayscale, frames_per_video=frames_per_video)
     val_set = DeepfakeFrameDataset(root / "val", image_size=image_size, train=False, grayscale=grayscale)
     test_set = DeepfakeFrameDataset(root / "test", image_size=image_size, train=False, grayscale=grayscale)
     return train_set, val_set, test_set
