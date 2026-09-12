@@ -86,6 +86,15 @@ def build_transforms(image_size=224, train=True, grayscale=False):
             [transforms.Lambda(lambda im: im.filter(ImageFilter.GaussianBlur(1.5)))],
             p=0.2,
         ))
+        if not grayscale:
+            # ColorJitter : simule les variations de balance des blancs /
+            # exposition / contraste entre sources vidéo. Aide le modèle à
+            # ne pas s'appuyer sur des indices de couleur propres à une
+            # sous-population de vidéos (ex: toutes les "real" filmées
+            # avec le même éclairage) plutôt que sur l'artefact réel.
+            aug.append(transforms.RandomApply(
+                [transforms.ColorJitter(brightness=0.2, contrast=0.2,
+                                         saturation=0.2, hue=0.05)], p=0.3))
         aug += [transforms.ToTensor(), norm]
         return transforms.Compose(aug)
 
