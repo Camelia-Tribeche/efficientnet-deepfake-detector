@@ -31,7 +31,47 @@ class ClassificationHead(nn.Module):
         return self.fc(x).squeeze(1)
 
 
-class EfficientNetB0Classifier(nn.Module):
+class ProgressiveBackboneMixin:
+    """
+    Ajoute la notion de "blocs" au backbone pour permettre un dégel
+    progressif (gradual unfreezing) : on gèle tout au départ (comme
+    --freeze_backbone), puis on dégèle les blocs un par un en partant de
+    la fin (les couches les plus profondes/spécifiques) vers le début
+    (les couches les plus génériques ImageNet), au fil des epochs.
+
+    Rationale (cf. diagnostic overfitting) : un fine-tuning complet
+    immédiat mémorise les vidéos d'entraînement en 2-3 epochs (trop de
+    capacité libérée d'un coup). Un backbone entièrement gelé sous-apprend
+    (Run 2). Le dégel progressif est le compromis entre les deux.
+    """
+
+    def get_backbone_blocks(self):
+        raise NotImplementedError
+
+    def freeze_all_backbone(self):
+        for p in self.backbone.parameters():
+            p.requires_grad = False
+
+    def unfreeze_all_backbone(self):
+        for p in self.backbone.parameters():
+            p.requires_grad = True
+
+    def unfreeze_last_n_blocks(self, n: int):
+        """n=0 -> tête seule (équivalent freeze_backbone=True).
+        n=len(blocks) -> backbone entièrement dégelé (comportement d'origine)."""
+        blocks = self.get_backbone_blocks()
+        n = max(0, min(n, len(blocks)))
+        self.freeze_all_backbone()
+        for block in blocks[len(blocks) - n:]:
+            for p in block.parameters():
+                p.requires_grad = True
+        return n
+
+    def num_backbone_blocks(self):
+        return len(self.get_backbone_blocks())
+
+
+class EfficientNetB0Classifier(nn.Module, ProgressiveBackboneMixin):
     def __init__(self, pretrained=True, dropout=0.4, freeze_backbone=False):
         super().__init__()
         weights = models.EfficientNet_B0_Weights.IMAGENET1K_V1 if pretrained else None
@@ -47,12 +87,17 @@ class EfficientNetB0Classifier(nn.Module):
             for p in self.backbone.parameters():
                 p.requires_grad = False
 
+    def get_backbone_blocks(self):
+        # backbone.features est un Sequential de 9 stages MBConv (du plus
+        # générique au plus spécifique) ; c'est notre granularité de dégel.
+        return list(self.backbone.features.children())
+
     def forward(self, x):
         feats = self.backbone(x)  # (B, 1280) après le pooling interne
         return self.head(feats)
 
 
-class ResNet18Classifier(nn.Module):
+class ResNet18Classifier(nn.Module, ProgressiveBackboneMixin):
     """Baseline CNN classique demandé par le CDC (Objectif spécifique n°7)."""
 
     def __init__(self, pretrained=True, dropout=0.4, freeze_backbone=False):
@@ -69,6 +114,12 @@ class ResNet18Classifier(nn.Module):
         if freeze_backbone:
             for p in self.backbone.parameters():
                 p.requires_grad = False
+
+    def get_backbone_blocks(self):
+        # Stem (conv1+bn1) puis les 4 stages résiduels -> 5 blocs de dégel.
+        stem = nn.ModuleList([self.backbone.conv1, self.backbone.bn1])
+        return [stem, self.backbone.layer1, self.backbone.layer2,
+                self.backbone.layer3, self.backbone.layer4]
 
     def forward(self, x):
         feats = self.backbone(x)
