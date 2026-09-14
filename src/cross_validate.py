@@ -30,6 +30,7 @@ Usage :
         --out_prefix ../outputs/cv_effnet
 """
 import argparse
+import copy
 import json
 import random
 import statistics as st
@@ -41,6 +42,7 @@ from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 
 from dataset import VideoAwareBatchSampler, build_transforms
+from evaluate import aggregate_by_video, compute_metrics, get_frame_predictions
 from model import build_model
 from redistribute_frames import parse_frame_filename
 from train import run_epoch
@@ -194,6 +196,7 @@ def main():
         criterion = torch.nn.BCEWithLogitsLoss()
 
         best_val_loss, best_val_acc, best_epoch = float("inf"), None, None
+        best_state = None
         epochs_no_improve = 0
         history = {"train_loss": [], "train_acc": [], "val_loss": [], "val_acc": []}
 
@@ -226,6 +229,7 @@ def main():
 
             if val_loss < best_val_loss:
                 best_val_loss, best_val_acc, best_epoch = val_loss, val_acc, epoch
+                best_state = copy.deepcopy(model.state_dict())
                 epochs_no_improve = 0
             else:
                 epochs_no_improve += 1
@@ -238,21 +242,63 @@ def main():
         with open(history_path, "w") as f:
             json.dump(history, f, indent=2)
 
+        # Recharge le meilleur état de ce fold (pas le dernier -- celui qui
+        # a donné le meilleur val_loss) pour calculer les métriques
+        # complètes (precision/recall/F1/AUC), comme le fait evaluate.py
+        # sur le test set. Sans ça, la CV ne rapportait que loss/accuracy,
+        # insuffisant pour un rapport aussi détaillé que celui du run
+        # d'entraînement simple.
+        if best_state is not None:
+            model.load_state_dict(best_state)
+        frame_labels, frame_probs, video_ids = get_frame_predictions(model, val_loader, device)
+        frame_metrics = compute_metrics(frame_labels, frame_probs)
+        video_labels, video_probs, _ = aggregate_by_video(frame_labels, frame_probs, video_ids)
+        video_metrics = compute_metrics(video_labels, video_probs)
+        print(f"Fold {fold + 1} (best checkpoint, epoch {best_epoch}) -- métriques complètes "
+              f"(video-level, {len(video_labels)} vidéos) :")
+        for k, v in video_metrics.items():
+            if k != "confusion_matrix":
+                print(f"  {k}: {v:.4f}")
+        print(f"  confusion_matrix: {video_metrics['confusion_matrix']}")
+
         fold_results.append({
             "fold": fold + 1, "best_epoch": best_epoch,
             "best_val_loss": best_val_loss, "best_val_acc": best_val_acc,
             "n_train_videos": len(train_keys), "n_val_videos": len(val_keys),
+            "video_accuracy": video_metrics["accuracy"],
+            "video_precision": video_metrics["precision"],
+            "video_recall": video_metrics["recall"],
+            "video_f1": video_metrics["f1"],
+            "video_auc_roc": video_metrics["auc_roc"],
+            "video_confusion_matrix": video_metrics["confusion_matrix"],
+            "frame_accuracy": frame_metrics["accuracy"],
+            "frame_auc_roc": frame_metrics["auc_roc"],
         })
         print(f"Fold {fold + 1} terminé : meilleur val_loss={best_val_loss:.4f} "
               f"(epoch {best_epoch}), val_acc={best_val_acc:.4f}")
 
     losses = [r["best_val_loss"] for r in fold_results]
     accs = [r["best_val_acc"] for r in fold_results]
+    v_accs = [r["video_accuracy"] for r in fold_results]
+    v_precs = [r["video_precision"] for r in fold_results]
+    v_recs = [r["video_recall"] for r in fold_results]
+    v_f1s = [r["video_f1"] for r in fold_results]
+    v_aucs = [r["video_auc_roc"] for r in fold_results]
+
     print("\n===== Résumé cross-validation =====")
     for r in fold_results:
         print(r)
-    print(f"val_loss : moyenne={st.mean(losses):.4f}  écart-type={st.pstdev(losses):.4f}")
-    print(f"val_acc  : moyenne={st.mean(accs):.4f}  écart-type={st.pstdev(accs):.4f}")
+
+    def mean_std(name, values):
+        print(f"{name} : moyenne={st.mean(values):.4f}  écart-type={st.pstdev(values):.4f}")
+
+    mean_std("val_loss           ", losses)
+    mean_std("val_acc            ", accs)
+    mean_std("video accuracy     ", v_accs)
+    mean_std("video precision    ", v_precs)
+    mean_std("video recall       ", v_recs)
+    mean_std("video F1           ", v_f1s)
+    mean_std("video AUC-ROC      ", v_aucs)
 
     summary_path = f"{args.out_prefix}_summary.json"
     with open(summary_path, "w") as f:
@@ -260,6 +306,11 @@ def main():
             "folds": fold_results,
             "val_loss_mean": st.mean(losses), "val_loss_std": st.pstdev(losses),
             "val_acc_mean": st.mean(accs), "val_acc_std": st.pstdev(accs),
+            "video_accuracy_mean": st.mean(v_accs), "video_accuracy_std": st.pstdev(v_accs),
+            "video_precision_mean": st.mean(v_precs), "video_precision_std": st.pstdev(v_precs),
+            "video_recall_mean": st.mean(v_recs), "video_recall_std": st.pstdev(v_recs),
+            "video_f1_mean": st.mean(v_f1s), "video_f1_std": st.pstdev(v_f1s),
+            "video_auc_roc_mean": st.mean(v_aucs), "video_auc_roc_std": st.pstdev(v_aucs),
         }, f, indent=2)
     print(f"Résumé sauvegardé dans {summary_path}")
 
