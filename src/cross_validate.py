@@ -142,6 +142,13 @@ def main():
     parser.add_argument("--grad_clip", type=float, default=1.0)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out_prefix", required=True)
+    parser.add_argument("--start_fold", type=int, default=0,
+                         help="Fold à partir duquel reprendre (0-indexé). Utile après un "
+                              "crash : les folds 0..start_fold-1 sont sautés (leurs "
+                              ".history.json doivent déjà exister). Le tirage des folds "
+                              "étant déterministe (même seed), reprendre à start_fold=N "
+                              "donne exactement les mêmes folds que si tout avait tourné "
+                              "d'un coup -- rien n'est recalculé différemment.")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -155,7 +162,22 @@ def main():
     eval_tf = build_transforms(args.image_size, train=False, grayscale=args.grayscale)
 
     fold_results = []
-    for fold in range(args.k):
+    if args.start_fold > 0:
+        print(f"Reprise à partir du fold {args.start_fold + 1} : rechargement des "
+              f"résultats déjà sauvegardés pour les folds 1..{args.start_fold}.")
+        for f_idx in range(args.start_fold):
+            result_path = Path(f"{args.out_prefix}_fold{f_idx + 1}.result.json")
+            if not result_path.exists():
+                raise FileNotFoundError(
+                    f"--start_fold={args.start_fold} suppose que {result_path} existe "
+                    f"(résultat sauvegardé du fold {f_idx + 1}), mais il est introuvable. "
+                    f"Vérifiez --out_prefix, ou relancez sans --start_fold."
+                )
+            with open(result_path) as rf:
+                fold_results.append(json.load(rf))
+            print(f"  Fold {f_idx + 1} rechargé (val_loss={fold_results[-1]['best_val_loss']:.4f}).")
+
+    for fold in range(args.start_fold, args.k):
         print(f"\n===== Fold {fold + 1}/{args.k} =====")
         val_keys = [k_ for k_, f in fold_of_key.items() if f == fold]
         train_keys = [k_ for k_, f in fold_of_key.items() if f != fold]
@@ -261,7 +283,7 @@ def main():
                 print(f"  {k}: {v:.4f}")
         print(f"  confusion_matrix: {video_metrics['confusion_matrix']}")
 
-        fold_results.append({
+        fold_result = {
             "fold": fold + 1, "best_epoch": best_epoch,
             "best_val_loss": best_val_loss, "best_val_acc": best_val_acc,
             "n_train_videos": len(train_keys), "n_val_videos": len(val_keys),
@@ -273,7 +295,14 @@ def main():
             "video_confusion_matrix": video_metrics["confusion_matrix"],
             "frame_accuracy": frame_metrics["accuracy"],
             "frame_auc_roc": frame_metrics["auc_roc"],
-        })
+        }
+        fold_results.append(fold_result)
+        # Sauvegarde immédiate (pas seulement à la toute fin) : si le
+        # process crashe sur un fold suivant, ce résultat survit et peut
+        # être rechargé via --start_fold plutôt que recalculé.
+        result_path = f"{args.out_prefix}_fold{fold + 1}.result.json"
+        with open(result_path, "w") as f:
+            json.dump(fold_result, f, indent=2)
         print(f"Fold {fold + 1} terminé : meilleur val_loss={best_val_loss:.4f} "
               f"(epoch {best_epoch}), val_acc={best_val_acc:.4f}")
 
