@@ -23,8 +23,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
 import torch
-from sklearn.metrics import (accuracy_score, auc, confusion_matrix, f1_score,
-                              precision_score, recall_score, roc_curve)
+from sklearn.metrics import (accuracy_score, auc, classification_report,
+                              confusion_matrix, f1_score, precision_score,
+                              recall_score, roc_curve)
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
@@ -123,8 +124,23 @@ def evaluate_checkpoint(checkpoint_path, data_frames_root, device, out_dir, batc
             print(f"  {k}: {v:.4f}")
     print(f"  confusion_matrix (vidéo): {video_metrics['confusion_matrix']}")
 
+    # Classification report standard sklearn (precision/recall/f1/support par
+    # classe + moyennes macro/weighted) -- format directement demandé par
+    # l'encadrant, en plus des métriques calculées à la main ci-dessus.
+    video_preds = (video_probs > 0.5).astype(int)
+    report_str = classification_report(video_labels, video_preds,
+                                        target_names=["real", "fake"], digits=4)
+    print(f"\n-- Classification report (vidéo) --\n{report_str}")
+
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    report_path = out_dir / f"classification_report_{name}.txt"
+    with open(report_path, "w") as f:
+        f.write(f"=== {name} ({checkpoint_path}) ===\n")
+        f.write(f"Video-level classification report ({len(video_labels)} vidéos)\n\n")
+        f.write(report_str)
+        f.write(f"\nconfusion_matrix (vidéo, [[VN,FP],[FN,VP]]): {video_metrics['confusion_matrix']}\n")
+    print(f"Classification report sauvegardé dans {report_path}")
     cm = np.array(video_metrics["confusion_matrix"])
     plot_confusion_matrix(cm, f"Matrice de confusion (vidéo) - {name}",
                            out_dir / f"confusion_matrix_{name}.png")
@@ -154,8 +170,25 @@ def main():
     if len(results) == 2:
         (name1, _, vm1, vl1, vp1), (name2, _, vm2, vl2, vp2) = results
 
+        # Ensembling : moyenne des probabilités des deux modèles au niveau
+        # vidéo. Gratuit (aucun ré-entraînement, une seule passe d'inférence
+        # déjà faite pour chaque modèle) -- répond à l'objectif CDC #7
+        # (comparaison à un CNN classique) en allant un cran plus loin :
+        # est-ce que combiner les deux fait mieux que chacun séparément ?
+        # Suppose vl1 == vl2 (même test set, même ordre de vidéos) : vrai
+        # ici car les deux modèles sont évalués sur le même dossier test/.
+        ensemble_probs = (vp1 + vp2) / 2
+        ensemble_metrics = compute_metrics(vl1, ensemble_probs)
+        print(f"\n=== Ensemble ({name1} + {name2}, moyenne des probabilités) ===")
+        print("-- Video-level --")
+        for k, v in ensemble_metrics.items():
+            if k != "confusion_matrix":
+                print(f"  {k}: {v:.4f}")
+        print(f"  confusion_matrix (vidéo): {ensemble_metrics['confusion_matrix']}")
+
         fig, ax = plt.subplots(figsize=(5, 5))
-        for name, vl, vp in [(name1, vl1, vp1), (name2, vl2, vp2)]:
+        for name, vl, vp in [(name1, vl1, vp1), (name2, vl2, vp2),
+                              ("Ensemble", vl1, ensemble_probs)]:
             fpr, tpr, _ = roc_curve(vl, vp)
             ax.plot(fpr, tpr, label=f"{name} (AUC={auc(fpr, tpr):.3f})")
         ax.plot([0, 1], [0, 1], "k--", alpha=0.3)
@@ -171,7 +204,7 @@ def main():
         print("\n=== Tableau récapitulatif (niveau vidéo) ===")
         print(f"{'Modèle':<20}{'Accuracy':<12}{'Precision':<12}{'Recall':<12}"
               f"{'F1':<12}{'AUC-ROC':<12}")
-        for name, m in [(name1, vm1), (name2, vm2)]:
+        for name, m in [(name1, vm1), (name2, vm2), ("Ensemble", ensemble_metrics)]:
             print(f"{name:<20}{m['accuracy']:<12.4f}{m['precision']:<12.4f}"
                   f"{m['recall']:<12.4f}{m['f1']:<12.4f}{m['auc_roc']:<12.4f}")
 
