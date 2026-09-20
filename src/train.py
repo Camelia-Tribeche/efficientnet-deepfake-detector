@@ -38,9 +38,10 @@ def set_seed(seed: int):
 
 
 def run_epoch(model, loader, criterion, optimizer, device, train=True, grad_clip=1.0,
-              label_smoothing=0.0):
+              label_smoothing=0.0, scaler=None, amp=False):
     model.train() if train else model.eval()
     total_loss, total_correct, total_n = 0.0, 0, 0
+    use_amp = amp and device.type == "cuda"
 
     torch.set_grad_enabled(train)
     for x, y, _video_id in tqdm(loader, leave=False):
@@ -49,29 +50,37 @@ def run_epoch(model, loader, criterion, optimizer, device, train=True, grad_clip
         if train:
             optimizer.zero_grad()
 
-        logits = model(x)
-        # Label smoothing (train uniquement) : au lieu de cibles dures 0/1,
-        # on vise eps/2 .. 1-eps/2. Empêche BCEWithLogitsLoss de pousser les
-        # logits vers +-infini sur des exemples faciles/mémorisables, ce qui
-        # est précisément ce qui alimente la divergence du val_loss malgré
-        # un train_acc qui continue de monter (cf. epochs 15-29 du run
-        # précédent : train_acc 77%->84%, val_loss ne s'améliore plus).
-        if train and label_smoothing > 0:
-            y_smooth = y * (1 - label_smoothing) + 0.5 * label_smoothing
-        else:
-            y_smooth = y
-        loss = criterion(logits, y_smooth)
+        # Mixed precision : les calculs sous autocast() tournent en
+        # float16 (2x plus vite, moitié moins de mémoire sur GPU) là où
+        # c'est numériquement sûr (convolutions, matmuls) ; PyTorch garde
+        # automatiquement certaines opérations sensibles (softmax, loss)
+        # en float32. GradScaler compense la perte de précision du
+        # gradient en float16 en le multipliant temporairement par un
+        # facteur, pour éviter qu'il ne s'annule silencieusement
+        # (underflow) avant d'être redivisé au moment de step().
+        # Aucun effet sur le résultat final -- uniquement sur la vitesse
+        # et l'empreinte mémoire, précieux vu le quota GPU limité.
+        with torch.autocast(device_type="cuda", enabled=use_amp):
+            logits = model(x)
+            if train and label_smoothing > 0:
+                y_smooth = y * (1 - label_smoothing) + 0.5 * label_smoothing
+            else:
+                y_smooth = y
+            loss = criterion(logits, y_smooth)
 
         if train:
-            loss.backward()
-            if grad_clip and grad_clip > 0:
-                # Limite la norme du gradient : évite les mises à jour trop
-                # brutales (loss qui explose) sur des batches "difficiles",
-                # stabilise l'entraînement sans agir sur la capacité du
-                # modèle (donc n'a pas d'effet anti-overfitting direct,
-                # mais évite les échecs d'entraînement).
-                torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
-            optimizer.step()
+            if use_amp and scaler is not None:
+                scaler.scale(loss).backward()
+                if grad_clip and grad_clip > 0:
+                    scaler.unscale_(optimizer)  # nécessaire avant de clipper en AMP
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                loss.backward()
+                if grad_clip and grad_clip > 0:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
+                optimizer.step()
 
         preds = (torch.sigmoid(logits) > 0.5).float()
         total_correct += (preds == y).sum().item()
@@ -110,7 +119,11 @@ def main():
                          help="Force les images en niveaux de gris (3 canaux dupliqués) "
                               "au lieu de RGB, pour comparer les deux (Q2 encadrant)")
     parser.add_argument("--freeze_backbone", action="store_true")
-    parser.add_argument("--num_workers", type=int, default=2)
+    parser.add_argument("--num_workers", type=int, default=4)
+    parser.add_argument("--amp", action="store_true",
+                         help="Active la précision mixte (float16/float32) sur GPU : "
+                              "~30-50%% d'entraînement plus rapide, même résultat final, "
+                              "sans coût de qualité. Sans effet sur CPU.")
     parser.add_argument("--out", type=str, default="../outputs/model.pt")
     parser.add_argument("--patience", type=int, default=15,
                          help="Early stopping: epochs sans amélioration du val_loss "
@@ -152,6 +165,16 @@ def main():
                               "dégelés ; au-delà, train_acc continue de monter (75%->84%) "
                               "sans que val_loss ne s'améliore -> capacité excédentaire. "
                               "None = pas de plafond (dégèle jusqu'à 9/9 ou 5/5).")
+    parser.add_argument("--pos_weight_mode", type=str, default="standard",
+                         choices=["standard", "inverse", "none"],
+                         help="standard = n_real/n_fake (défaut, atténue le poids de "
+                              "fake, classe majoritaire). inverse = n_fake/n_real "
+                              "(suggestion de l'encadrant, à tester). none = pas de "
+                              "pondération.")
+    parser.add_argument("--jpeg_compression", action="store_true",
+                         help="Active RandomJPEGCompression (vrai ré-encodage JPEG "
+                              "qualité aléatoire 30-90) en plus des autres augmentations, "
+                              "train uniquement -- recommandation 6 de l'encadrant.")
     parser.add_argument("--label_smoothing", type=float, default=0.0,
                          help="Adoucit les labels 0/1 en eps/2 .. 1-eps/2 avant la "
                               "BCEWithLogitsLoss. Empêche le modèle de devenir "
@@ -169,9 +192,13 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device}  |  seed={args.seed}")
 
+    scaler = torch.cuda.amp.GradScaler(enabled=(args.amp and device.type == "cuda"))
+    if args.amp and device.type != "cuda":
+        print("--amp demandé mais pas de GPU disponible : ignoré (sans effet sur CPU).")
+
     train_set, val_set, _test_set = get_split_datasets(
         args.data_frames_root, image_size=args.image_size, grayscale=args.grayscale,
-        frames_per_video=args.frames_per_video,
+        frames_per_video=args.frames_per_video, jpeg_compression=args.jpeg_compression,
     )
     n_videos_train = len(train_set.by_video)
     print(f"train={len(train_set)} frames ({n_videos_train} vidéos)  val={len(val_set)} frames"
@@ -207,7 +234,19 @@ def main():
     n_real = sum(1 for _, y, _ in train_set.samples if y == 0) if hasattr(train_set, "samples") else None
     if n_real is not None:
         n_fake = len(train_set) - n_real
-        pos_weight = torch.tensor(n_real / max(n_fake, 1), device=device)
+        if args.pos_weight_mode == "standard":
+            pos_weight = torch.tensor(n_real / max(n_fake, 1), device=device)
+        elif args.pos_weight_mode == "inverse":
+            # Testé sur suggestion de l'encadrant : pondère "fake" plus
+            # fort au lieu de moins fort -- pousse le modèle à être plus
+            # agressif à détecter les fake, potentiellement au prix de la
+            # precision real. À comparer au "standard" sur les mêmes
+            # métriques (balanced_accuracy notamment).
+            pos_weight = torch.tensor(n_fake / max(n_real, 1), device=device)
+        else:  # "none"
+            pos_weight = None
+        print(f"pos_weight_mode={args.pos_weight_mode} -> pos_weight="
+              f"{pos_weight.item() if pos_weight is not None else None}")
     else:
         pos_weight = None
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
@@ -279,10 +318,11 @@ def main():
         train_loss, train_acc = run_epoch(model, train_loader, criterion,
                                            optimizer, device, train=True,
                                            grad_clip=args.grad_clip,
-                                           label_smoothing=args.label_smoothing)
+                                           label_smoothing=args.label_smoothing,
+                                           scaler=scaler, amp=args.amp)
         val_loss, val_acc = run_epoch(model, val_loader, criterion,
                                        optimizer, device, train=False,
-                                       grad_clip=args.grad_clip)
+                                       grad_clip=args.grad_clip, amp=args.amp)
         scheduler.step(val_loss)
 
         history["train_loss"].append(train_loss)

@@ -12,6 +12,7 @@ bruit gaussien, flou léger, passage en niveaux de gris — appliquées
 uniquement sur le train.
 """
 
+import io
 import random
 from collections import defaultdict
 from pathlib import Path
@@ -41,6 +42,29 @@ class RandomBlackout:
         return img
 
 
+class RandomJPEGCompression:
+    """Réponse à la recommandation 6 de l'encadrant : contrairement à
+    GaussianBlur/GaussianNoise (des approximations), ceci ré-encode
+    VRAIMENT l'image en JPEG à une qualité aléatoire, puis la recharge --
+    ça reproduit les vrais artefacts en blocs DCT de la compression
+    (contrairement au flou/bruit gaussien, qui ne les imite qu'en surface).
+    Utile pour un modèle qui devra un jour traiter des vidéos venues
+    d'autres sources, avec des niveaux de compression différents de c23."""
+
+    def __init__(self, p=0.3, quality_range=(30, 90)):
+        self.p = p
+        self.quality_range = quality_range
+
+    def __call__(self, img):
+        if random.random() > self.p:
+            return img
+        quality = random.randint(*self.quality_range)
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=quality)
+        buf.seek(0)
+        return Image.open(buf).convert("RGB")
+
+
 class RandomGaussianNoise:
     def __init__(self, p=0.3, std=10):
         self.p = p
@@ -55,7 +79,7 @@ class RandomGaussianNoise:
         return Image.fromarray(arr)
 
 
-def build_transforms(image_size=224, train=True, grayscale=False):
+def build_transforms(image_size=224, train=True, grayscale=False, jpeg_compression=False):
     """
     grayscale=True force TOUTES les images (train/val/test) en niveaux de
     gris (répliqués sur 3 canaux pour rester compatible avec les backbones
@@ -63,6 +87,11 @@ def build_transforms(image_size=224, train=True, grayscale=False):
     l'encadrant) à égalité de reste du pipeline.
     Quand grayscale=True, l'augmentation aléatoire "10% grayscale" du train
     est désactivée (elle n'aurait plus de sens : tout est déjà en gris).
+
+    jpeg_compression=True active RandomJPEGCompression sur le train
+    (recommandation 6 de l'encadrant) -- désactivé par défaut pour
+    pouvoir comparer avec/sans, comme demandé explicitement dans son
+    retour ("il faut comparer avec et sans chaque groupe d'augmentations").
     """
     # On garde la normalisation ImageNet même en niveaux de gris, car
     # l'image reste encodée sur 3 canaux (Grayscale num_output_channels=3)
@@ -71,12 +100,23 @@ def build_transforms(image_size=224, train=True, grayscale=False):
                                  std=[0.229, 0.224, 0.225])
     if train:
         aug = [
-            transforms.Resize((image_size, image_size)),
+            # RandomResizedCrop(scale=0.85-1.0) plutôt qu'un simple Resize :
+            # MTCNN recadre chaque visage avec une marge fixe (20%), donc le
+            # visage occupe toujours à peu près la même position/échelle
+            # dans l'image -- une source de redondance supplémentaire entre
+            # frames d'une même vidéo. Une légère variation aléatoire
+            # d'échelle/position (jamais plus de 15% de recadrage, pour ne
+            # pas risquer de couper des zones du visage utiles à la
+            # détection d'artefacts) casse cette redondance à coût de
+            # calcul quasi nul.
+            transforms.RandomResizedCrop(image_size, scale=(0.85, 1.0), ratio=(0.95, 1.05)),
             transforms.RandomRotation(15),
             transforms.RandomHorizontalFlip(p=0.5),
             RandomBlackout(p=0.3),
             RandomGaussianNoise(p=0.3),
         ]
+        if jpeg_compression:
+            aug.append(RandomJPEGCompression(p=0.3))
         if grayscale:
             aug.append(transforms.Grayscale(num_output_channels=3))
         else:
@@ -113,7 +153,7 @@ class DeepfakeFrameDataset(Dataset):
     """
 
     def __init__(self, root, image_size=224, train=True, transform=None, grayscale=False,
-                 frames_per_video=None, seed=42):
+                 frames_per_video=None, seed=42, jpeg_compression=False):
         """
         frames_per_video : si fourni, à chaque appel de resample() on ne
             garde que `frames_per_video` frames tirées au hasard par vidéo
@@ -150,7 +190,8 @@ class DeepfakeFrameDataset(Dataset):
         self.samples = self.full_samples  # sera écrasé par resample() si activé
         self.resample()
 
-        self.transform = transform or build_transforms(image_size, train=train, grayscale=grayscale)
+        self.transform = transform or build_transforms(image_size, train=train, grayscale=grayscale,
+                                                         jpeg_compression=jpeg_compression)
 
     def resample(self):
         """À appeler au début de chaque epoch (train uniquement) quand
@@ -231,13 +272,17 @@ class VideoAwareBatchSampler(Sampler):
         return n // self.batch_size if self.drop_last else -(-n // self.batch_size)
 
 
-def get_split_datasets(data_frames_root, image_size=224, grayscale=False, frames_per_video=None):
+def get_split_datasets(data_frames_root, image_size=224, grayscale=False, frames_per_video=None,
+                        jpeg_compression=False):
     """data_frames_root doit contenir train/, val/, test/ (chacun avec real/ fake/).
     frames_per_video ne s'applique qu'au train set (val/test gardent toutes
-    leurs frames pour une évaluation stable et comparable d'un epoch à l'autre)."""
+    leurs frames pour une évaluation stable et comparable d'un epoch à l'autre).
+    jpeg_compression aussi train-only (val/test doivent rester "propres" pour
+    une évaluation stable, cf. le grayscale/frames_per_video déjà en place)."""
     root = Path(data_frames_root)
     train_set = DeepfakeFrameDataset(root / "train", image_size=image_size, train=True,
-                                      grayscale=grayscale, frames_per_video=frames_per_video)
+                                      grayscale=grayscale, frames_per_video=frames_per_video,
+                                      jpeg_compression=jpeg_compression)
     val_set = DeepfakeFrameDataset(root / "val", image_size=image_size, train=False, grayscale=grayscale)
     test_set = DeepfakeFrameDataset(root / "test", image_size=image_size, train=False, grayscale=grayscale)
     return train_set, val_set, test_set

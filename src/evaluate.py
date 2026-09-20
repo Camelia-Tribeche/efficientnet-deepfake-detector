@@ -23,9 +23,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import seaborn as sns
 import torch
-from sklearn.metrics import (accuracy_score, auc, classification_report,
-                              confusion_matrix, f1_score, precision_score,
-                              recall_score, roc_curve)
+from sklearn.metrics import (accuracy_score, auc, average_precision_score,
+                              classification_report, confusion_matrix, f1_score,
+                              precision_score, recall_score, roc_curve)
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
@@ -64,12 +64,20 @@ def aggregate_by_video(labels, probs, video_ids):
 def compute_metrics(labels, probs, threshold=0.5):
     preds = (probs > threshold).astype(int)
     fpr, tpr, _ = roc_curve(labels, probs)
+    # Balanced accuracy et AUC-PR : demandés explicitement par l'encadrant,
+    # utiles vu le déséquilibre 20/80 real/fake du test set -- une accuracy
+    # brute peut être trompeuse dans ce contexte (un modèle qui prédit
+    # toujours "fake" aurait déjà 80% d'accuracy).
+    recall_real = recall_score(labels, preds, pos_label=0, zero_division=0)
+    recall_fake = recall_score(labels, preds, pos_label=1, zero_division=0)
     return {
         "accuracy": accuracy_score(labels, preds),
+        "balanced_accuracy": (recall_real + recall_fake) / 2,
         "precision": precision_score(labels, preds, zero_division=0),
         "recall": recall_score(labels, preds, zero_division=0),
         "f1": f1_score(labels, preds, zero_division=0),
         "auc_roc": auc(fpr, tpr),
+        "auc_pr": average_precision_score(labels, probs),
         "confusion_matrix": confusion_matrix(labels, preds).tolist(),
     }
 
