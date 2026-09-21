@@ -175,7 +175,14 @@ class DeepfakeFrameDataset(Dataset):
             cls_dir = self.root / cls
             if not cls_dir.exists():
                 continue
-            for p in sorted(cls_dir.glob("*.jpg")):
+            # .jpg (frames FaceForensics++ natives) + .png (images fusionnées
+            # depuis un dataset externe via merge_external_dataset.py, ex:
+            # DFDC, qui distribue ses images pré-recadrées en .png) -- sans
+            # les deux extensions, les fichiers externes étaient chargés sur
+            # disque par le merge mais silencieusement ignorés ici, aucune
+            # erreur ne le signalait.
+            files = sorted(list(cls_dir.glob("*.jpg")) + list(cls_dir.glob("*.png")))
+            for p in files:
                 video_id = p.stem.split("__f")[0]
                 self.by_video[video_id].append((p, label))
 
