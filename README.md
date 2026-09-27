@@ -51,3 +51,216 @@ Le projet ne s'arrête pas à l'entraînement : il inclut aussi une **interface 
 ---
 
 ## 🗂 Architecture du dépôt
+
+```
+├── src/                          # Pipeline d'entraînement
+│   ├── extract_frames.py           # Extraction de visages (MTCNN) depuis les vidéos brutes
+│   ├── prepare_data.py             # Construction du manifest et split train/val/test (niveau vidéo)
+│   ├── redistribute_frames.py      # Split identity-aware (union-find, corrige la fuite d'identité)
+│   ├── backfill_progress.py        # Reconstruction du fichier de reprise d'extraction
+│   ├── dataset.py                  # Chargement des données + augmentation (rotation, bruit, JPEG...)
+│   ├── model.py                    # Architectures EfficientNet-B0 / ResNet18 + dégel progressif
+│   ├── train.py                    # Boucle d'entraînement complète
+│   ├── evaluate.py                 # Évaluation sur test set (métriques, matrice de confusion, ROC)
+│   ├── cross_validate.py           # Validation croisée au niveau vidéo (k-fold)
+│   ├── threshold_tuning.py         # Optimisation du seuil de décision (mesuré sur val, appliqué sur test)
+│   ├── compare_aggregation.py      # Comparaison moyenne/médiane/vote/top-K pour l'agrégation vidéo
+│   ├── cross_dataset_eval.py       # Évaluation de généralisation sur un dataset externe
+│   ├── merge_external_dataset.py   # Enrichissement multi-dataset (fusion FF++ + DFDC)
+│   ├── ensemble_evaluate.py        # Ensembling générique à N modèles
+│   └── predict_video.py            # Inférence sur une vidéo réelle hors dataset
+│
+├── deepfake_web/                 # Interface web de démonstration
+│   ├── config/                     # Configuration Django (settings, urls, .env)
+│   ├── detector/
+│   │   ├── ml/
+│   │   │   ├── model_def.py          # Architectures (inférence seule)
+│   │   │   └── inference.py          # Chargement des modèles + extraction/prédiction/agrégation
+│   │   ├── models.py                # Historique des analyses (base de données)
+│   │   ├── views.py                 # Points d'entrée HTTP (analyse, historique, statut)
+│   │   ├── templates/detector/       # Page HTML unique
+│   │   └── static/detector/          # CSS, JavaScript (i18n FR/EN/AR, logique interactive)
+│   ├── models/                     # Checkpoints entraînés (.pt)
+│   ├── requirements.txt
+│   ├── .env.example
+│   └── README.md                   # Instructions détaillées de l'interface web
+│
+├── requirements.txt               # Dépendances du pipeline d'entraînement
+└── README.md                      # Ce fichier
+```
+
+---
+
+## 📊 Datasets utilisés
+
+| Dataset | Rôle | Volume utilisé |
+|---|---|---|
+| **FaceForensics++ (C23)** | Dataset principal | 5 000 vidéos (1 000 réelles, 4 000 fake — Deepfakes, Face2Face, FaceSwap, NeuralTextures), ~120 000 frames extraites |
+| **DFDC** (Deepfake Detection Challenge) | Enrichissement multi-dataset | 4 000 images ajoutées au train/val (2 000 real + 2 000 fake) |
+| **Celeb-DF v2** | Dataset secondaire indépendant | 890 vidéos réelles + 5 639 vidéos fake, ~82 600 frames extraites |
+
+Tous les visages sont détectés et recadrés avec **MTCNN** (marge de 20 % autour du visage détecté), redimensionnés en 224×224.
+
+---
+
+## 🔬 Méthodologie
+
+### 1. Diagnostic de l'overfitting
+
+Le premier obstacle du projet a été un **overfitting sévère et rapide** : dès les premiers runs, le val_loss atteignait son minimum en 1 à 3 epochs avant de diverger fortement (jusqu'à ×2,9 le meilleur point). Plusieurs pistes classiques (dropout élevé, weight decay renforcé, learning rate réduit) n'ont eu qu'un effet limité.
+
+### 2. Dégel progressif du backbone
+
+La correction déterminante a été de **geler le backbone en début d'entraînement** (seule la tête de classification apprend), puis de **dégeler un bloc supplémentaire toutes les quelques epochs**, jusqu'à un plafond (4 blocs sur 9 pour EfficientNet-B0). Combiné à un **learning rate discriminatif** (backbone à ×0,1 du LR de la tête) et à un **batching video-aware** (deux frames de la même vidéo ne se retrouvent jamais dans le même batch), le ratio val_loss (à l'arrêt / au meilleur point) est passé de ×2,9 à **×1,013**.
+
+### 3. Split identity-aware
+
+FaceForensics++ nomme ses vidéos fake `<source>_<cible>.mp4`. Un split naïf peut placer la vraie vidéo d'une personne dans un split différent de la fake qui réutilise son visage — une fuite de données mesurée à **49,98 %** des vidéos fake. Un algorithme **union-find** regroupe toutes les vidéos liées à une même identité dans un seul split, ramenant la fuite à **0 %** tout en conservant les proportions 80/10/10 exactes par méthode.
+
+### 4. Enrichissement multi-dataset
+
+Ajout de 4 000 images DFDC (dataset indépendant) au train/val — jamais au test, qui reste 100 % FaceForensics++ pour rester comparable à tous les runs précédents. Résultat : **+15,6 points d'AUC-ROC en généralisation cross-dataset**, sans perte sur la tâche d'origine.
+
+### 5. Optimisation du seuil de décision
+
+Le seuil par défaut (0,5) n'est pas nécessairement optimal. Un balayage de 81 seuils sur le jeu de validation (jamais sur le test, pour éviter toute fuite méthodologique) a identifié un seuil de **0,37** comme optimal pour le modèle multi-dataset, améliorant l'accuracy finale de 86,2 % à 88,4 %.
+
+### 6. Ensembling
+
+La moyenne des probabilités de plusieurs modèles (EfficientNet-B0 + ResNet18, puis +EfficientNet-B0 en niveaux de gris) devance systématiquement chaque modèle pris individuellement — meilleur résultat du projet à 0,967 d'AUC-ROC.
+
+### 7. Pistes testées et rejetées (documentées pour transparence)
+
+- **Pondération inversée de la loss (pos_weight)** : dégrade le recall sur la classe minoritaire (real) de 91 % à 50 % — rejeté.
+- **Compression JPEG en augmentation, combinée à ce qui précède** : n'a pas amélioré le résultat combiné — le mode standard reste préférable.
+
+---
+
+## 🌐 Interface web
+
+Une application Django complète (`deepfake_web/`) permet de tester les modèles entraînés :
+
+- **Upload glisser-déposer** d'une vidéo, avec aperçu et gestion des formats non lisibles par le navigateur
+- **Deux profils de détection sélectionnables** : FaceForensics++ (ensemble à 3 modèles) et Celeb-DF v2 (ensemble à 2 modèles)
+- **Verdict avec niveau de confiance**, jauge visuelle, et graphique de probabilité par image analysée
+- **Seuil de décision réglable en direct**, sans relancer l'analyse
+- **Multilingue** : français, anglais, arabe (avec support RTL complet)
+- **Historique des analyses** persistant en base de données
+- **Export du rapport** au format JSON
+
+Voir [`deepfake_web/README.md`](deepfake_web/README.md) pour les instructions d'installation complètes (y compris la configuration MySQL optionnelle).
+
+---
+
+## ⚙️ Installation et utilisation
+
+### Pipeline d'entraînement
+
+```bash
+git clone <url-du-depot>
+cd <nom-du-depot>
+pip install -r requirements.txt
+pip install facenet-pytorch==2.5.3   # version épinglée, requise
+```
+
+**1. Préparer les données**
+```bash
+python src/prepare_data.py --raw_data_dir /chemin/vers/FaceForensics++ --out manifest.csv
+python src/extract_frames.py --manifest manifest.csv --dst data_frames --frame_stride 15 --max_frames_per_video 25
+python src/redistribute_frames.py --data_frames_root data_frames --identity_aware
+```
+
+**2. Entraîner un modèle**
+```bash
+python src/train.py \
+    --data_frames_root data_frames --model efficientnet_b0 \
+    --video_aware_batches --gradual_unfreeze \
+    --warmup_epochs 2 --unfreeze_every 3 --max_unfrozen_blocks 4 --backbone_lr_mult 0.1 \
+    --label_smoothing 0.05 --lr 1e-4 --dropout 0.5 --weight_decay 1e-4 \
+    --patience 20 --epochs 500 \
+    --out outputs/effnet_b0.pt
+```
+
+**3. Évaluer**
+```bash
+python src/evaluate.py --data_frames_root data_frames --checkpoint outputs/effnet_b0.pt
+python src/threshold_tuning.py --data_frames_root data_frames --checkpoint outputs/effnet_b0.pt
+```
+
+**4. Tester sur une vidéo réelle**
+```bash
+python src/predict_video.py --checkpoint outputs/effnet_b0.pt --video ma_video.mp4
+```
+
+### Interface web
+
+```bash
+cd deepfake_web
+python -m venv venv && source venv/bin/activate    # Windows : venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env      # puis éditer .env (clé secrète Django)
+python manage.py migrate
+python manage.py runserver
+```
+
+Ouvrir **http://127.0.0.1:8000/** — les checkpoints déjà présents dans `deepfake_web/models/` sont détectés automatiquement.
+
+---
+
+## 📈 Résultats détaillés
+
+### FaceForensics++ — comparaison des configurations (v4, test 500 vidéos)
+
+| Modèle | Accuracy | Precision | Recall | F1 | AUC-ROC |
+|---|---|---|---|---|---|
+| EfficientNet-B0 (RGB) | 86.8% | 96.9% | 86.3% | 91.3% | 0.960 |
+| ResNet18 (RGB) | 88.6% | 97.5% | 88.0% | 92.5% | 0.959 |
+| EfficientNet-B0 (gris) | 89.8% | 98.1% | 89.0% | 93.3% | 0.958 |
+| **Ensemble (EfficientNet + ResNet)** | **90.0%** | **98.6%** | 88.75% | **93.4%** | **0.967** |
+
+### Généralisation cross-dataset (test sur DFDC, 400 images externes)
+
+| Modèle | Accuracy | AUC-ROC | Precision | Recall |
+|---|---|---|---|---|
+| EfficientNet-B0 (FF++ seul) | 64.0% | 0.699 | 63.7% | 65.0% |
+| **EfficientNet-B0 (multi-dataset)** | **78.5%** | **0.855** | **93.2%** | 61.5% |
+
+### Celeb-DF v2 (validation croisée 5-fold + test set)
+
+| Modèle | mean val_acc (CV) | Accuracy (test) | Macro F1 (test) |
+|---|---|---|---|
+| EfficientNet-B0 (RGB) | 98.34% ± 0.80% | 99.08% | 98.03% |
+| ResNet18 (RGB) | 98.37% ± 0.71% | 99.54% | 99.02% |
+
+---
+
+## ⚠️ Limites connues
+
+- La sélection du nombre de frames par vidéo (16/32/48) n'a pas été explorée par manque de temps de calcul disponible.
+- La généralisation cross-dataset de l'ensemble à 3 modèles (base multi-dataset) n'a pas été re-testée spécifiquement — seuls ses composants individuels l'ont été.
+- Le test de généralisation cross-dataset partage un léger recouvrement méthodologique avec les données d'enrichissement (biais discuté et quantifié dans le rapport complet du projet).
+- L'interface web est configurée pour un usage local/démonstration (`DEBUG=True`, protection CSRF désactivée sur l'endpoint d'analyse) — à durcir avant toute mise en production publique.
+
+---
+
+## 🛠 Stack technique
+
+**Entraînement** : Python, PyTorch, torchvision, facenet-pytorch (MTCNN), OpenCV, scikit-learn, NumPy, Matplotlib
+
+**Interface web** : Django, HTML5, CSS3, JavaScript (vanilla, sans framework), SQLite/MySQL
+
+---
+
+## 📚 Références
+
+- Rössler, A. et al. (2019). *FaceForensics++: Learning to Detect Manipulated Facial Images*. ICCV 2019.
+- Dolhansky, B. et al. (2020). *The DeepFake Detection Challenge (DFDC) Dataset*.
+- Li, Y. et al. (2020). *Celeb-DF: A Large-scale Challenging Dataset for DeepFake Forensics*. CVPR 2020.
+- Tan, M. & Le, Q. (2019). *EfficientNet: Rethinking Model Scaling for Convolutional Neural Networks*. ICML 2019.
+- He, K. et al. (2016). *Deep Residual Learning for Image Recognition* (ResNet). CVPR 2016.
+
+---
+
+## 📄 Licence
+
+Projet académique — usage éducatif et de recherche. Les datasets FaceForensics++, DFDC et Celeb-DF v2 sont soumis à leurs propres conditions d'utilisation respectives et nécessitent une autorisation d'accès auprès de leurs auteurs.
