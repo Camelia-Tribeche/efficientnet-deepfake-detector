@@ -51,6 +51,8 @@ const TRANSLATIONS = {
     error_generic: "Une erreur est survenue pendant l'analyse.",
     error_too_large: "Fichier trop volumineux.",
     error_not_ready: "Les modeles ne sont pas encore charges sur le serveur.",
+    error_not_video: "Ce fichier ne semble pas etre une video.",
+    error_preview_unsupported: "Apercu impossible pour ce format (l'analyse reste possible).",
   },
   en: {
     page_title: "Deepfake Detector",
@@ -100,6 +102,8 @@ const TRANSLATIONS = {
     error_generic: "Something went wrong during analysis.",
     error_too_large: "File is too large.",
     error_not_ready: "Models are not loaded on the server yet.",
+    error_not_video: "This file doesn't look like a video.",
+    error_preview_unsupported: "Preview unavailable for this format (analysis can still run).",
   },
   ar: {
     page_title: "\u0643\u0627\u0634\u0641 \u0627\u0644\u062a\u0632\u064a\u064a\u0641 \u0627\u0644\u0639\u0645\u064a\u0642",
@@ -149,6 +153,8 @@ const TRANSLATIONS = {
     error_generic: "\u062d\u062f\u062b \u062e\u0637\u0623 \u0623\u062b\u0646\u0627\u0621 \u0627\u0644\u062a\u062d\u0644\u064a\u0644.",
     error_too_large: "\u0627\u0644\u0645\u0644\u0641 \u0643\u0628\u064a\u0631 \u062c\u062f\u0627\u064b.",
     error_not_ready: "\u0644\u0645 \u064a\u062a\u0645 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0646\u0645\u0627\u0630\u062c \u0639\u0644\u0649 \u0627\u0644\u062e\u0627\u062f\u0645 \u0628\u0639\u062f.",
+    error_not_video: "\u0647\u0630\u0627 \u0627\u0644\u0645\u0644\u0641 \u0644\u0627 \u064a\u0628\u062f\u0648 \u0623\u0646\u0647 \u0641\u064a\u062f\u064a\u0648.",
+    error_preview_unsupported: "\u062a\u0639\u0630\u0631 \u0639\u0631\u0636 \u0645\u0639\u0627\u064a\u0646\u0629 \u0644\u0647\u0630\u0627 \u0627\u0644\u062a\u0646\u0633\u064a\u0642 (\u064a\u0645\u0643\u0646 \u0625\u062c\u0631\u0627\u0621 \u0627\u0644\u062a\u062d\u0644\u064a\u0644 \u0645\u0639 \u0630\u0644\u0643).",
   },
 };
 

@@ -38,6 +38,7 @@
   const sparklineCanvas = el("sparkline");
 
   let currentFile = null;
+  let currentObjectUrl = null;
   let lastResult = null;
   let currentLang = localStorage.getItem(STORAGE_LANG) || "fr";
   let currentProfile = "faceforensics";
@@ -130,17 +131,40 @@
     if (file) handleFile(file);
   });
 
+  const VIDEO_EXT_RE = /\.(mp4|m4v|mov|webm|mkv|avi|flv|wmv|mpeg|mpg|3gp|3g2|ogv)$/i;
+
   function handleFile(file) {
-    if (!file.type.startsWith("video/")) return;
+    const isVideoMime = !!file.type && file.type.startsWith("video/");
+    const isVideoExt = VIDEO_EXT_RE.test(file.name || "");
+    // Some browsers/OS report an empty or generic MIME type for certain
+    // containers (.mov, .mkv, ...), which used to make this function
+    // silently do nothing. Fall back to the file extension in that case.
+    if (!isVideoMime && !isVideoExt) {
+      showError(t("error_not_video"));
+      return;
+    }
+
     currentFile = file;
-    const url = URL.createObjectURL(file);
-    videoPreview.src = url;
-    videoPreview.hidden = false;
-    videoPreview.play().catch(() => {});
-    viewportIdle.hidden = true;
-    viewportActions.hidden = false;
     hideError();
     resultsSection.hidden = true;
+
+    if (currentObjectUrl) {
+      URL.revokeObjectURL(currentObjectUrl);
+    }
+    currentObjectUrl = URL.createObjectURL(file);
+
+    videoPreview.onerror = () => {
+      // The file was accepted, but the browser itself can't decode/preview
+      // this particular codec/container. Analysis can still proceed server-side.
+      showError(t("error_preview_unsupported"));
+    };
+    videoPreview.src = currentObjectUrl;
+    videoPreview.hidden = false;
+    videoPreview.load();
+    videoPreview.play().catch(() => {});
+
+    viewportIdle.hidden = true;
+    viewportActions.hidden = false;
   }
 
   resetBtn.addEventListener("click", resetViewport);
@@ -148,8 +172,14 @@
   function resetViewport() {
     currentFile = null;
     lastResult = null;
+    videoPreview.onerror = null;
     videoPreview.pause();
     videoPreview.removeAttribute("src");
+    videoPreview.load();
+    if (currentObjectUrl) {
+      URL.revokeObjectURL(currentObjectUrl);
+      currentObjectUrl = null;
+    }
     videoPreview.hidden = true;
     viewportIdle.hidden = false;
     viewportActions.hidden = true;
@@ -202,10 +232,12 @@
       loadHistory();
     } catch (err) {
       showError(err.message || t("error_generic"));
-      viewportActions.hidden = false;
     } finally {
       scanSweep.hidden = true;
       viewportStatus.hidden = true;
+      // Whether the analysis succeeded or failed, the user must be able to
+      // pick/analyze another video without reloading the page.
+      viewportActions.hidden = false;
     }
   });
 
