@@ -1,25 +1,18 @@
 """
 merge_external_dataset.py
-----------------------------
-Répond à la recommandation n°1 (priorité la plus haute selon l'encadrant) :
-enrichir le dataset avec plusieurs sources, en gardant un label binaire
+-------------------------
+Enrichit le dataset avec des sources externes, en gardant un label binaire
 unifié Real=0 / Fake=1.
 
-Contrairement à un ré-entraînement complet sur un nouveau manifest, ce
-script AJOUTE des images déjà recadrées (format <root>/real/*.png,
-<root>/fake/*.png -- exactement le format du dataset DFDC pré-extrait
-téléchargé plus tôt) dans data_frames/train et data_frames/val, avec un
-préfixe distinct pour ne jamais entrer en collision avec les vidéos
-FaceForensics++ existantes.
+Ajoute des images déjà recadrées (<root>/real/*.png, <root>/fake/*.png,
+format du dataset DFDC pré-extrait) dans data_frames/train ou data_frames/val,
+avec un préfixe --source_tag pour éviter toute collision avec les vidéos
+FaceForensics++ existantes. Pas de ré-entraînement complet sur un nouveau
+manifest.
 
-Choix méthodologique important : test/ n'est JAMAIS touché ici. Le test
-set reste 100% FaceForensics++, pour que les métriques restent
-directement comparables à tous les runs précédents (v4, ResNet18,
-grayscale) déjà présentés à l'encadrant. L'enrichissement porte
-uniquement sur train/val, pour aider le modèle à généraliser sans casser
-la continuité des résultats déjà obtenus. Une évaluation cross-dataset
-séparée (cross_dataset_eval.py) reste le bon outil pour mesurer la vraie
-généralisation sur des données totalement tierces.
+test/ n'est JAMAIS modifié : il reste 100% FaceForensics++ pour que les
+métriques restent comparables aux runs précédents. La généralisation réelle
+se mesure séparément avec cross_dataset_eval.py.
 
 Usage :
     python merge_external_dataset.py \

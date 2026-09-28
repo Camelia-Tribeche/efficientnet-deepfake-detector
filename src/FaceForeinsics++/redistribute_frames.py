@@ -1,43 +1,36 @@
 """
 redistribute_frames.py
------------------------
-Re-répartit les frames DÉJÀ EXTRAITES (par extract_frames.py) entre
-train/val/test au niveau VIDÉO, SANS refaire la détection de visages
-(MTCNN) -- donc rapide (secondes), contrairement à une ré-extraction
-complète.
+----------------------
+Re-répartit les frames DÉJÀ EXTRAITES entre train/val/test au niveau VIDÉO,
+sans refaire la détection MTCNN (quelques secondes au lieu d'une
+ré-extraction complète).
 
 Deux modes de split :
 
-1. --identity_aware (RECOMMANDÉ, par défaut) : corrige une fuite de
-   données découverte sur ce projet -- une vidéo fake FaceForensics++
-   est nommée <source>_<cible>.mp4 (visage de <source> incrusté sur la
-   vidéo de <cible>). Un split naïf par (label, method) peut donc placer
-   la vraie vidéo de <source> en train et une vidéo fake réutilisant ce
-   même visage en validation : le modèle a alors déjà vu ce visage avant
-   de juger sa version truquée -- fuite d'identité entre real et fake.
-   Mesuré sur ce projet : 2566/4000 (64.15%) des vidéos fake concernées.
-   Le correctif regroupe (union-find) toutes les vidéos (real + fake)
-   partageant au moins une identité (source ou cible) en composantes, et
-   assigne CHAQUE COMPOSANTE ENTIÈRE à un seul split. Une stratification
-   gloutonne au niveau composante vise à respecter les proportions
-   80/10/10 par (label, method) malgré le regroupement.
+1. --identity_aware (recommandé, défaut) : corrige une fuite d'identité.
+   Une fake FF++ est nommée <source>_<cible>.mp4 ; un split naïf peut
+   mettre la vidéo réelle de <source> en train et une fake réutilisant ce
+   visage en val (2566/4000 = 64.15% des fakes concernées sur ce projet).
+   Les vidéos (real + fake) partageant une identité sont regroupées
+   (union-find) en composantes, chaque composante entière allant dans un
+   seul split. Une stratification gloutonne par composante vise ~80/10/10
+   par (label, method).
 
-2. --no_identity_aware (ancien comportement) : split stratifié par
-   (label, method) au niveau vidéo, sans notion d'identité. Conservé
-   pour comparaison / reproductibilité des runs précédents.
+2. --no_identity_aware : split stratifié par (label, method) au niveau
+   vidéo, sans notion d'identité. Conservé pour comparer / reproduire les
+   runs précédents.
 
-Met aussi à jour manifest.csv (colonne split) et régénère
-.progress.csv pour rester cohérent avec la nouvelle répartition.
+Met aussi à jour manifest.csv (colonne split) et régénère .progress.csv.
 
 Usage:
     python redistribute_frames.py --dst ../data_frames --manifest ../manifest.csv \
         --val_frac 0.10 --test_frac 0.10 --seed 42
 
-    # Pour voir ce qui serait fait sans rien déplacer :
+    # Simulation, sans rien déplacer :
     python redistribute_frames.py --dst ../data_frames --manifest ../manifest.csv \
         --dry_run
 
-    # Mesurer uniquement la fuite actuelle, sans rien modifier :
+    # Mesurer la fuite actuelle uniquement :
     python redistribute_frames.py --dst ../data_frames --manifest ../manifest.csv \
         --measure_leak_only
 """
@@ -99,9 +92,9 @@ class UnionFind:
 
 
 def measure_leak(groups):
-    """Reproduit la mesure de fuite du rapport : parmi les vidéos fake,
-    combien ont une identité (source ou cible) dont la vraie vidéo se
-    trouve dans un split DIFFÉRENT du split actuel de cette vidéo fake."""
+    """Mesure la fuite d'identité : parmi les vidéos fake, combien ont une
+    identité (source ou cible) dont la vraie vidéo est dans un split
+    DIFFÉRENT de celui de la fake."""
     real_split_by_identity = {}
     for (label, method, video_id), files in groups.items():
         if label == "real":

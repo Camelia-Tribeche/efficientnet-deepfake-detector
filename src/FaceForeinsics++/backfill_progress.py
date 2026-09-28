@@ -1,16 +1,14 @@
 """
 backfill_progress.py
-----------------------
-À lancer UNE SEULE FOIS si vous aviez déjà commencé l'extraction avec
-l'ancienne version de extract_frames.py (sans reprise). Ce script regarde
-les frames déjà présentes dans data_frames/ et reconstruit le fichier
-.progress.csv, pour que la nouvelle version de extract_frames.py sache
+--------------------
+À lancer UNE SEULE FOIS si l'extraction a démarré avec l'ancienne version de
+extract_frames.py (sans reprise). Reconstruit .progress.csv à partir des
+frames déjà présentes dans data_frames/, pour que extract_frames.py sache
 quelles vidéos sauter.
 
-Note : si la toute dernière vidéo traitée avant l'interruption n'avait
-que quelques frames au lieu du maximum prévu, elle sera quand même
-marquée "terminée" ici (on perd donc potentiellement quelques frames
-pour UNE seule vidéo sur des milliers — négligeable).
+Limite : la dernière vidéo traitée avant l'interruption est marquée
+"terminée" même si elle n'a que quelques frames (perte négligeable : une
+vidéo sur des milliers).
 
 Usage:
     python backfill_progress.py --dst ../data_frames

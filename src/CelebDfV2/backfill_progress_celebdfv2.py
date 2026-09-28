@@ -3,7 +3,8 @@ backfill_progress.py
 ---------------------
 À lancer UNE SEULE FOIS avant de réutiliser extract_frames.py (version
 progress.csv) sur des frames déjà extraites avec l'ancienne version
-(scan de dossier). Reconstruit .progress.csv à partir des fichiers .jpg
+(scan de dossier).
+Reconstruit .progress.csv à partir des fichiers .jpg
 déjà présents sur disque, pour que le nouveau mécanisme de reprise
 sache que ce travail est déjà fait et ne le refasse pas.
 

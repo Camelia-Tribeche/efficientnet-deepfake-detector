@@ -2,7 +2,7 @@
 merge_cv_summary.py
 --------------------
 Combine les résultats de folds entraînés séparément (via
-train_single_fold.py, potentiellement dans des sessions Kaggle
+train_single_fold.py, potentiellement dans des sessions
 différentes) en un seul résumé, dans le même format que celui que
 train.py --kfold produit normalement en un seul run continu.
 

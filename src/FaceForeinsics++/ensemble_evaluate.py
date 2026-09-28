@@ -1,19 +1,15 @@
 """
 ensemble_evaluate.py
------------------------
-Généralise l'ensembling à N modèles (au lieu de 2 fixes dans evaluate.py).
-Combine par moyenne simple des probabilités video-level de chaque modèle,
-et compare le résultat combiné à chaque modèle pris individuellement.
+--------------------
+Ensembling de N modèles (au lieu de 2 fixes dans evaluate.py) : moyenne
+simple des probabilités video-level, comparée à chaque modèle seul.
 
-Chaque modèle peut avoir été entraîné sur un dataset différent (FF++,
-multi-dataset, Celeb-DF...) tant qu'il a été construit avec build_model()
-et suit le même format de checkpoint (model_state, model_name, image_size,
-dropout, grayscale) -- c'est le cas de tous les checkpoints produits par
-train.py dans ce projet, y compris ceux entraînés avec la recette de
-train_single_fold.py (même model.py/build_model() sous-jacent).
+Les modèles peuvent venir de datasets différents (FF++, multi-dataset,
+Celeb-DF...) tant qu'ils ont été construits avec build_model() et suivent
+le format de checkpoint de train.py / train_single_fold.py
+(model_state, model_name, image_size, dropout, grayscale).
 
-Usage (3 modèles ou plus, séparés par des virgules, avec un nom court
-pour chacun) :
+Usage (N checkpoints séparés par des virgules, chacun avec un nom court) :
     python ensemble_evaluate.py \
         --data_frames_root ../data_frames \
         --checkpoints effnet_multidataset=../outputs/effnet_b0_multidataset.pt,resnet_multidataset=../outputs/resnet18_multidataset.pt,effnet_celebdf=../outputs/effnet_b0_celebdf.pt \

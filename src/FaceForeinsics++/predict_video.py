@@ -2,8 +2,7 @@
 predict_video.py
 ------------------
 Fait tourner le meilleur modèle sauvegardé sur UNE vidéo réelle, en dehors
-du dataset (celle que veut voir l'encadrant : un "test réel", pas juste
-une évaluation sur le test set déjà connu du pipeline).
+du dataset.
 
 Réutilise exactement la même chaîne de traitement que l'entraînement/
 l'évaluation (MTCNN pour détecter/recadrer le visage, mêmes transforms de

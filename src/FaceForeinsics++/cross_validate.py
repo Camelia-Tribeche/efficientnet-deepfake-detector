@@ -1,25 +1,19 @@
 """
 cross_validate.py
-------------------
-K-fold stratifié AU NIVEAU VIDÉO (jamais frame-level), pour répondre à la
-demande de l'encadrant sans reproduire la fuite train/val du script de CV
-précédent (dont les folds étaient visiblement construits frame par frame :
-val_loss 0.02-0.09, train_acc/val_acc à 99% dès les premières epochs --
-signature classique de mémorisation de vidéo, pas de généralisation).
+-----------------
+K-fold stratifié AU NIVEAU VIDÉO (jamais frame-level) pour éviter la fuite
+train/val d'une CV frame par frame (val_loss 0.02-0.09 et ~99% d'accuracy
+dès les premières epochs = mémorisation de vidéos, pas généralisation).
 
-Important : la cross-validation ne corrige PAS l'overfitting, elle mesure
-la VARIANCE du score selon le découpage du dataset. On applique donc ici
-exactement la même recette qui a donné le meilleur résultat en
-entraînement simple (dégel progressif plafonné, LR discriminatif,
-batching video-aware, label smoothing), et on regarde si le val_loss de
-chaque fold est cohérent avec celui obtenu en entraînement simple
-(~0.24) -- si les folds CV donnent des chiffres proches de 0.02-0.09
-malgré ce garde-fou, ce serait le signe d'un autre problème de fuite,
-pas d'une meilleure méthode.
+La CV ne corrige pas l'overfitting : elle mesure la VARIANCE du score selon
+le découpage. On réutilise la recette du meilleur entraînement simple
+(dégel progressif plafonné, LR discriminatif, batching video-aware, label
+smoothing). Si les folds donnent un val_loss proche de 0.02-0.09 malgré ces
+garde-fous, au lieu des ~0.24 de l'entraînement simple, c'est le signe d'une
+autre fuite, pas d'une meilleure méthode.
 
-Le dossier test/ n'est JAMAIS inclus dans la cross-validation : seuls
-train/ et val/ sont regroupés puis re-découpés en K folds, pour garder
-un jeu de test totalement intouché pour l'évaluation finale (evaluate.py).
+test/ n'est JAMAIS inclus : seuls train/ et val/ sont regroupés puis
+re-découpés en K folds, pour garder un test intact pour evaluate.py.
 
 Usage :
     python cross_validate.py --data_frames_root ../data_frames --model efficientnet_b0 \

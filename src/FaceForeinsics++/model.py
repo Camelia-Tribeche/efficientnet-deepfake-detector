@@ -33,16 +33,13 @@ class ClassificationHead(nn.Module):
 
 class ProgressiveBackboneMixin:
     """
-    Ajoute la notion de "blocs" au backbone pour permettre un dégel
-    progressif (gradual unfreezing) : on gèle tout au départ (comme
-    --freeze_backbone), puis on dégèle les blocs un par un en partant de
-    la fin (les couches les plus profondes/spécifiques) vers le début
-    (les couches les plus génériques ImageNet), au fil des epochs.
+    Découpe le backbone en "blocs" pour un dégel progressif (gradual
+    unfreezing) : tout est gelé au départ (comme --freeze_backbone), puis
+    les blocs sont dégelés un par un au fil des epochs, des couches les plus
+    profondes/spécifiques vers les plus génériques (ImageNet).
 
-    Rationale (cf. diagnostic overfitting) : un fine-tuning complet
-    immédiat mémorise les vidéos d'entraînement en 2-3 epochs (trop de
-    capacité libérée d'un coup). Un backbone entièrement gelé sous-apprend
-    (Run 2). Le dégel progressif est le compromis entre les deux.
+    Compromis entre un fine-tuning complet immédiat (mémorise les vidéos
+    d'entraînement en 2-3 epochs) et un backbone entièrement gelé (sous-apprend).
     """
 
     def get_backbone_blocks(self):
@@ -98,7 +95,7 @@ class EfficientNetB0Classifier(nn.Module, ProgressiveBackboneMixin):
 
 
 class ResNet18Classifier(nn.Module, ProgressiveBackboneMixin):
-    """Baseline CNN classique demandé par le CDC (Objectif spécifique n°7)."""
+    """Baseline CNN classique"""
 
     def __init__(self, pretrained=True, dropout=0.4, freeze_backbone=False):
         super().__init__()

@@ -1,32 +1,27 @@
 """
 train_single_fold.py
----------------------
-Entraîne UN SEUL fold de la validation croisée, en isolation, dans une
-nouvelle session Kaggle si la session précédente n'a pas eu le temps de
-finir tous les folds.
+--------------------
+Entraîne UN SEUL fold de la validation croisée, en isolation (ex : nouvelle
+session Kaggle quand la précédente n'a pas fini tous les folds).
 
-Pourquoi ça marche : get_kfold_video_splits(..., seed=X) utilise
-StratifiedKFold(shuffle=True, random_state=X), donc avec le même --seed
-et le même --kfold, les folds générés sont EXACTEMENT les mêmes à chaque
-appel, dans le même ordre. Le "fold 5" généré ici est donc identique au
-"fold 5" qui aurait été généré si la session originale avait continué.
+Les folds sont reproductibles : get_kfold_video_splits(..., seed=X) utilise
+StratifiedKFold(shuffle=True, random_state=X), donc avec le même --seed et
+le même --kfold, le "fold 5" généré ici est identique à celui du run
+original.
 
-Usage (identique aux mêmes arguments que le run original, + --fold_index) :
+--fold_index est 1-indexé (1 à --kfold), comme l'affichage "Fold i/K" et
+les noms de fichiers existants (effnet_rgb_cv_fold1.pt, ..._fold5.pt).
+
+Usage (mêmes arguments que le run original, + --fold_index) :
     python train_single_fold.py --data_frames_root /kaggle/input/celebdf-extracted-frames/data_frames \
         --model efficientnet_b0 --kfold 5 --fold_index 5 \
         --epochs 300 --patience 20 --scheduler plateau --seed 42 \
         --image_size 224 \
         --out /kaggle/working/outputs/effnet_rgb_cv.pt
 
---fold_index est 1-indexé (1 à --kfold), comme l'affichage "Fold i/K" du
-script original, pour rester cohérent avec les noms de fichiers déjà
-produits (effnet_rgb_cv_fold1.pt, ..._fold5.pt).
-
-Une fois TOUS les folds entraînés (certains dans une session, d'autres
-dans une autre), utilisez merge_cv_summary.py pour reconstituer le
-résumé (moyenne/écart-type) comme si --kfold avait tourné d'une traite.
+Une fois tous les folds entraînés (même dans des sessions différentes),
+utiliser merge_cv_summary.py pour reconstituer le résumé (moyenne/écart-type).
 """
-
 import argparse
 import json
 from pathlib import Path
@@ -35,7 +30,7 @@ import numpy as np
 import torch
 
 from dataset import get_kfold_video_splits, FrameListDataset, build_transforms
-from train import train_one_fold, set_seed  # réutilise la logique existante
+from train_cv import train_one_fold, set_seed  # réutilise la logique existante
 
 
 def main():
@@ -82,9 +77,7 @@ def main():
     print(f"Entraînement du fold {args.fold_index}/{args.kfold} uniquement "
           f"(les autres folds ne sont pas régénérés/entraînés ici)")
 
-    # Régénère TOUS les folds (déterministe avec le même seed), mais on ne
-    # garde que celui qui nous intéresse -> identique à ce que produirait
-    # --kfold complet, juste sans refaire le travail des autres folds.
+    
     folds = get_kfold_video_splits(args.data_frames_root, k=args.kfold, seed=args.seed)
     train_samples, val_samples = folds[args.fold_index - 1]
 
@@ -104,9 +97,7 @@ def main():
         fold_tag=f"fold{args.fold_index}"
     )
 
-    # Sauvegarde le résultat de CE fold isolément, pour que
-    # merge_cv_summary.py puisse le récupérer plus tard sans avoir à
-    # reparser les logs.
+    
     result_path = out_path.with_name(
         f"{out_path.stem}_fold{args.fold_index}.result.json")
     with open(result_path, "w") as f:

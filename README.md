@@ -41,8 +41,8 @@ Le projet ne s'arrête pas à l'entraînement : il inclut aussi une **interface 
 | ResNet18 (multi-dataset) | FaceForensics++ + DFDC | 0.947 | — |
 | **Ensemble à 2 modèles (v4)** | FaceForensics++ seul | **0.967** | non testé |
 | **Ensemble à 3 modèles** | FaceForensics++ + DFDC | 0.9667 | non re-testé (composants validés séparément) |
-| EfficientNet-B0 (Celeb-DF) | Celeb-DF v2 | 0.99+ (5-fold CV) | — |
-| ResNet18 (Celeb-DF) | Celeb-DF v2 | 0.99+ (5-fold CV) | — |
+| EfficientNet-B0 (Celeb-DF, split corrigé, seuil optimisé) | Celeb-DF v2 | 0.9931 | — |
+| ResNet18 (Celeb-DF, split corrigé, seuil optimisé) | Celeb-DF v2 | 0.9968 | — |
 
 **Deux résultats à retenir en particulier :**
 - L'**enrichissement multi-dataset** (ajout de 4 000 images DFDC à l'entraînement, sur ~100 000 frames) améliore la généralisation cross-dataset de **+15,6 points d'AUC-ROC**, sans coût sur la performance intra-dataset.
@@ -51,24 +51,43 @@ Le projet ne s'arrête pas à l'entraînement : il inclut aussi une **interface 
 ---
 
 ## 🗂 Architecture du dépôt
-
-```
-├── src/                          # Pipeline d'entraînement
-│   ├── extract_frames.py           # Extraction de visages (MTCNN) depuis les vidéos brutes
-│   ├── prepare_data.py             # Construction du manifest et split train/val/test (niveau vidéo)
-│   ├── redistribute_frames.py      # Split identity-aware (union-find, corrige la fuite d'identité)
-│   ├── backfill_progress.py        # Reconstruction du fichier de reprise d'extraction
-│   ├── dataset.py                  # Chargement des données + augmentation (rotation, bruit, JPEG...)
-│   ├── model.py                    # Architectures EfficientNet-B0 / ResNet18 + dégel progressif
-│   ├── train.py                    # Boucle d'entraînement complète
-│   ├── evaluate.py                 # Évaluation sur test set (métriques, matrice de confusion, ROC)
-│   ├── cross_validate.py           # Validation croisée au niveau vidéo (k-fold)
-│   ├── threshold_tuning.py         # Optimisation du seuil de décision (mesuré sur val, appliqué sur test)
-│   ├── compare_aggregation.py      # Comparaison moyenne/médiane/vote/top-K pour l'agrégation vidéo
-│   ├── cross_dataset_eval.py       # Évaluation de généralisation sur un dataset externe
-│   ├── merge_external_dataset.py   # Enrichissement multi-dataset (fusion FF++ + DFDC)
-│   ├── ensemble_evaluate.py        # Ensembling générique à N modèles
-│   └── predict_video.py            # Inférence sur une vidéo réelle hors dataset
+├── notebooks/                    # Notebooks d'exécution des pipelines
+│   ├── faceforeinsics++_pipeline.ipynb  # Pipeline complet FaceForensics++ (Kaggle)
+│   └── celebdf_pipeline.ipynb           # Pipeline complet Celeb-DF v2 (Kaggle)
+|
+├── src/
+│   ├── FaceForensics++/           # Pipeline d'entraînement (FaceForensics++)
+│   │   ├── extract_frames.py           # Extraction de visages (MTCNN) depuis les vidéos brutes
+│   │   ├── prepare_data.py             # Construction du manifest et split train/val/test (niveau vidéo)
+│   │   ├── redistribute_frames.py      # Split identity-aware (union-find, corrige la fuite d'identité)
+│   │   ├── backfill_progress.py        # Reconstruction du fichier de reprise d'extraction
+│   │   ├── dataset.py                  # Chargement des données + augmentation (rotation, bruit, JPEG...)
+│   │   ├── model.py                    # Architectures EfficientNet-B0 / ResNet18 + dégel progressif
+│   │   ├── train.py                    # Boucle d'entraînement complète
+│   │   ├── evaluate.py                 # Évaluation sur test set (métriques, matrice de confusion, ROC)
+│   │   ├── cross_validate.py           # Validation croisée au niveau vidéo (k-fold)
+│   │   ├── threshold_tuning.py         # Optimisation du seuil de décision (mesuré sur val, appliqué sur test)
+│   │   ├── compare_aggregation.py      # Comparaison moyenne/médiane/vote/top-K pour l'agrégation vidéo
+│   │   ├── cross_dataset_eval.py       # Évaluation de généralisation sur un dataset externe
+│   │   ├── merge_external_dataset.py   # Enrichissement multi-dataset (fusion FF++ + DFDC)
+│   │   ├── ensemble_evaluate.py        # Ensembling générique à N modèles
+│   │   └── predict_video.py            # Inférence sur une vidéo réelle hors dataset
+│   │
+│   └── CelebDfV2/                 # Pipeline d'entraînement (Celeb-DF v2)
+│       ├── extract_frames_celebdfv2.py    # Extraction de visages (MTCNN) depuis les vidéos brutes
+│       ├── prepare_data_celebdfv2.py      # Construction du manifest
+│       ├── redistribute_frames_celebdf.py # Re-répartition identity-aware train/val/test
+│       ├── backfill_progress_celebdfv2.py # Reconstruction du fichier de reprise d'extraction
+│       ├── dataset.py                     # Chargement des données + augmentation
+│       ├── model.py                       # Architectures EfficientNet-B0 / ResNet18 + dégel progressif
+│       ├── train.py                       # Boucle d'entraînement (split simple train/val/test)
+│       ├── train_cv.py                    # Validation croisée au niveau vidéo (k-fold)
+│       ├── train_single_fold.py           # Entraînement d'un seul fold, en isolation
+│       ├── merge_cv_summary.py            # Fusion des résultats de folds entraînés séparément
+│       ├── reconstruct_fold_results.py    # Reconstruction des résultats d'un fold 
+│       ├── evaluate.py                    # Évaluation sur test set (métriques, matrice de confusion, ROC)
+│       ├── evaluate_full.py               # Sweep de seuil sur val + évaluation finale sur test, en un run
+│       └── threshold_tuning.py            # Optimisation du seuil de décision (mesuré sur val, appliqué sur test)
 │
 ├── deepfake_web/                 # Interface web de démonstration
 │   ├── config/                     # Configuration Django (settings, urls, .env)
@@ -87,7 +106,7 @@ Le projet ne s'arrête pas à l'entraînement : il inclut aussi une **interface 
 │
 ├── requirements.txt               # Dépendances du pipeline d'entraînement
 └── README.md                      # Ce fichier
-```
+
 
 ---
 
@@ -100,8 +119,10 @@ Le projet ne s'arrête pas à l'entraînement : il inclut aussi une **interface 
 | **Celeb-DF v2** | Dataset secondaire indépendant | 890 vidéos réelles + 5 639 vidéos fake, ~82 600 frames extraites |
 
 Tous les visages sont détectés et recadrés avec **MTCNN** (marge de 20 % autour du visage détecté), redimensionnés en 224×224.
-
+| **FaceForensics++ (C23)** | Lien du dataset apres extraction des visages: https://www.kaggle.com/datasets/tribechecamelia/data-frames-ff-c23-identity-aware
+| **Celeb-DF v2** |Lien du dataset apres extraction des visages: https://www.kaggle.com/datasets/aichiafaf/celebdf-frames-clean-split
 ---
+
 
 ## 🔬 Méthodologie
 
@@ -115,7 +136,13 @@ La correction déterminante a été de **geler le backbone en début d'entraîne
 
 ### 3. Split identity-aware
 
-FaceForensics++ nomme ses vidéos fake `<source>_<cible>.mp4`. Un split naïf peut placer la vraie vidéo d'une personne dans un split différent de la fake qui réutilise son visage — une fuite de données mesurée à **49,98 %** des vidéos fake. Un algorithme **union-find** regroupe toutes les vidéos liées à une même identité dans un seul split, ramenant la fuite à **0 %** tout en conservant les proportions 80/10/10 exactes par méthode.
+Une fuite d'identité a été identifiée et corrigée **sur les deux datasets**, avec des causes et des corrections différentes :
+
+- **FaceForensics++** nomme ses vidéos fake `<source>_<cible>.mp4`. Un split naïf peut placer la vraie vidéo d'une personne dans un split différent de la fake qui réutilise son visage — une fuite mesurée à **49,98 %** des vidéos fake. Un algorithme **union-find** regroupe toutes les vidéos liées à une même identité dans un seul split, ramenant la fuite à **0 %** tout en conservant les proportions 80/10/10 exactes par méthode.
+
+- **Celeb-DF v2** : la cause était différente — l'abandon du split officiel du dataset (`--no_official_test_split`, utilisé initialement pour obtenir un 80/10/10 exact) au profit d'un split aléatoire au niveau vidéo, sans regroupement par célébrité. Une même personne pouvait donc apparaître à la fois en train (réel ou fake) et en test. La correction consiste à reconstruire un split respectant le regroupement par identité de célébrité, analogue dans son principe au correctif appliqué sur FF++ mais adapté à la structure du dataset (pas de convention source/cible, une seule méthode de génération).
+
+**Conséquence méthodologique importante** : les runs Celeb-DF entraînés et évalués *avant* cette correction (y compris ceux utilisant une validation croisée à 5 folds) ne sont plus considérés comme valides et ne sont pas retenus dans les résultats finaux. Les résultats Celeb-DF rapportés dans ce README sont exclusivement ceux obtenus **après** correction du split.
 
 ### 4. Enrichissement multi-dataset
 
@@ -191,6 +218,14 @@ python src/threshold_tuning.py --data_frames_root data_frames --checkpoint outpu
 ```bash
 python src/predict_video.py --checkpoint outputs/effnet_b0.pt --video ma_video.mp4
 ```
+### Pipeline Celeb-DF (notebook)
+
+Contrairement au pipeline FaceForensics++ (scripts CLI séparés), le pipeline Celeb-DF est exécuté via le notebook [`celebdf_pipeline.ipynb`](celebdf_pipeline.ipynb), conçu pour tourner sur Kaggle (GPU). Il regroupe dans un seul notebook les étapes équivalentes : préparation du manifest avec split identity-aware, extraction des visages (MTCNN), entraînement (EfficientNet-B0 / ResNet18), réglage du seuil de décision sur validation, puis évaluation finale sur test.
+
+Les jeux de frames déjà extraits (post-correction du split) sont disponibles directement sur Kaggle pour éviter de refaire l'extraction :
+👉 https://www.kaggle.com/datasets/aichiafaf/celebdf-frames-clean-split
+
+Ouvrir le notebook sur Kaggle, attacher ce dataset en entrée, et exécuter les cellules dans l'ordre. 
 
 ### Interface web
 
@@ -225,12 +260,18 @@ Ouvrir **http://127.0.0.1:8000/** — les checkpoints déjà présents dans `dee
 | EfficientNet-B0 (FF++ seul) | 64.0% | 0.699 | 63.7% | 65.0% |
 | **EfficientNet-B0 (multi-dataset)** | **78.5%** | **0.855** | **93.2%** | 61.5% |
 
-### Celeb-DF v2 (validation croisée 5-fold + test set)
+### Celeb-DF v2 (split identity-aware, sans validation croisée)
 
-| Modèle | mean val_acc (CV) | Accuracy (test) | Macro F1 (test) |
-|---|---|---|---|
-| EfficientNet-B0 (RGB) | 98.34% ± 0.80% | 99.08% | 98.03% |
-| ResNet18 (RGB) | 98.37% ± 0.71% | 99.54% | 99.02% |
+**Note :** les runs finaux sur Celeb-DF n'utilisent pas de validation croisée, par manque de temps de calcul disponible à ce stade du projet (cf. Limites connues). Chaque résultat provient d'un split simple train/val/test (858 vidéos de validation, 844 vidéos de test), avec `pos_weight_mode=standard` et un seuil de décision balayé puis optimisé sur validation uniquement (maximisation du macro-F1), appliqué une seule fois sur test.
+
+| Configuration | Accuracy (test) | Balanced accuracy | Macro F1 (test) | Recall Fake | Recall Real | AUC-ROC (test) | Seuil retenu |
+|---|---|---|---|---|---|---|---|
+| EfficientNet-B0 (RGB) | 96.92% | 90.29% | 0.9326 | 99.59% | 80.99% | 0.9931 | 0.12 |
+| **ResNet18 (RGB)** | **97.99%** | **97.10%** | **0.9600** | 98.34% | **95.87%** | **0.9968** | 0.13 |
+| EfficientNet-B0 (niveaux de gris) | 94.67% | 84.16% | 0.8791 | 98.89% | 69.42% | 0.9730 | 0.16 |
+| ResNet18 (niveaux de gris) | 95.14% | 94.41% | 0.9088 | 95.44% | 93.39% | 0.9868 | 0.15 |
+
+ResNet18 en RGB obtient le meilleur résultat toutes métriques confondues, avec l'équilibre le plus favorable entre faux négatifs (12/723 vidéos fake, 1,66 %) et faux positifs (5/121 vidéos réelles, 4,13 %). Le passage en niveaux de gris dégrade les deux architectures, mais nettement plus fortement EfficientNet-B0 (recall real : 80,99 % → 69,42 %) que ResNet18 (95,87 % → 93,39 %).
 
 ---
 
@@ -239,6 +280,7 @@ Ouvrir **http://127.0.0.1:8000/** — les checkpoints déjà présents dans `dee
 - La sélection du nombre de frames par vidéo (16/32/48) n'a pas été explorée par manque de temps de calcul disponible.
 - La généralisation cross-dataset de l'ensemble à 3 modèles (base multi-dataset) n'a pas été re-testée spécifiquement — seuls ses composants individuels l'ont été.
 - Le test de généralisation cross-dataset partage un léger recouvrement méthodologique avec les données d'enrichissement (biais discuté et quantifié dans le rapport complet du projet).
+- Les résultats finaux sur Celeb-DF (post-correction du split) reposent sur un **split unique, sans validation croisée**, contrairement aux comparaisons RGB/niveaux de gris menées plus tôt sur le même dataset avant la découverte de la fuite — une réplication multi-seed ou en k-fold reste à faire pour confirmer la robustesse statistique de ces chiffres.
 - L'interface web est configurée pour un usage local/démonstration (`DEBUG=True`, protection CSRF désactivée sur l'endpoint d'analyse) — à durcir avant toute mise en production publique.
 
 ---

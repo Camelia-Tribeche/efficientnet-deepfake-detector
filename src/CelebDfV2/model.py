@@ -53,7 +53,7 @@ class EfficientNetB0Classifier(nn.Module):
 
 
 class ResNet18Classifier(nn.Module):
-    """Baseline CNN classique demandé par le CDC (Objectif spécifique n°7)."""
+    
 
     def __init__(self, pretrained=True, dropout=0.4, freeze_backbone=False):
         super().__init__()

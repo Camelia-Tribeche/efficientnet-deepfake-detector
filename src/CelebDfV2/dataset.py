@@ -7,11 +7,11 @@ Le split (train/val/test) a été décidé au niveau vidéo par prepare_data.py,
 donc ici on se contente de lire le bon dossier — aucun risque de fuite
 (deux frames de la même vidéo ne peuvent pas être dans deux splits).
 
-Augmentations (STEP 2 de l'article) : rotation, flips, blackout partiel,
+Augmentations: rotation, flips, blackout partiel,
 bruit gaussien, flou léger, passage en niveaux de gris — appliquées
 uniquement sur le train.
 
-NOUVEAU : validation croisée (K-fold) au niveau vidéo.
+Plus: validation croisée (K-fold) au niveau vidéo.
     get_kfold_video_splits() regroupe train/ + val/ (le test officiel
     n'est JAMAIS touché) et redécoupe en k folds stratifiés par label,
     en respectant le regroupement par vidéo (toutes les frames d'une
@@ -63,23 +63,7 @@ class RandomGaussianNoise:
 
 
 def build_transforms(image_size=224, train=True, grayscale=False):
-    """
-    grayscale=True force TOUTES les images (train/val/test) en niveaux de
-    gris (répliqués sur 3 canaux pour rester compatible avec les backbones
-    pré-entraînés ImageNet). Sert à comparer RGB vs Grayscale (Q2 de
-    l'encadrant) à égalité de reste du pipeline.
-    Quand grayscale=True, l'augmentation aléatoire "10% grayscale" du train
-    est désactivée (elle n'aurait plus de sens : tout est déjà en gris).
-
-    image_size : peut être 224, 160, 128, 64... (Q1 de l'encadrant). Les
-    frames sont sauvegardées par extract_frames.py à une taille fixe
-    (souvent 224) mais ce paramètre redimensionne à la volée ici, donc on
-    peut comparer plusieurs tailles SANS relancer l'extraction, tant que
-    la taille demandée est <= taille d'extraction.
-    """
-    # On garde la normalisation ImageNet même en niveaux de gris, car
-    # l'image reste encodée sur 3 canaux (Grayscale num_output_channels=3)
-    # pour rester compatible avec les backbones pré-entraînés.
+    
     norm = transforms.Normalize(mean=[0.485, 0.456, 0.406],
                                  std=[0.229, 0.224, 0.225])
     if train:
@@ -110,12 +94,7 @@ def build_transforms(image_size=224, train=True, grayscale=False):
 
 
 class DeepfakeFrameDataset(Dataset):
-    """
-    root/<real|fake>/<video_id>__f<frame_idx>.jpg
-    label 0 = real, 1 = fake.
-    Expose aussi video_id par item (utile pour l'agrégation vidéo à l'éval).
-    """
-
+    
     def __init__(self, root, image_size=224, train=True, transform=None, grayscale=False):
         self.root = Path(root)
         self.samples = []  # (path, label, video_id)
@@ -229,10 +208,7 @@ def get_kfold_video_splits(data_frames_root, k=5, seed=42):
 
     all_samples = load_all_samples(data_frames_root, splits=("train", "val"))
 
-    # Un seul label par vidéo (toutes ses frames partagent le même label) :
-    # on construit la correspondance video_id -> label pour stratifier au
-    # niveau vidéo, pas au niveau frame (sinon des vidéos avec beaucoup de
-    # frames pèseraient artificiellement plus lourd dans la stratification).
+    
     video_label = {}
     for _path, label, vid in all_samples:
         video_label[vid] = label
@@ -251,8 +227,7 @@ def get_kfold_video_splits(data_frames_root, k=5, seed=42):
 
     skf = StratifiedKFold(n_splits=k, shuffle=True, random_state=seed)
 
-    # Index rapide video_id -> liste de samples, pour ne pas reparcourir
-    # toute la liste de samples à chaque fold.
+    
     samples_by_video = {}
     for s in all_samples:
         samples_by_video.setdefault(s[2], []).append(s)

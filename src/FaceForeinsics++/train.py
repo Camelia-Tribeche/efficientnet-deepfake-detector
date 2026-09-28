@@ -50,16 +50,12 @@ def run_epoch(model, loader, criterion, optimizer, device, train=True, grad_clip
         if train:
             optimizer.zero_grad()
 
-        # Mixed precision : les calculs sous autocast() tournent en
-        # float16 (2x plus vite, moitié moins de mémoire sur GPU) là où
-        # c'est numériquement sûr (convolutions, matmuls) ; PyTorch garde
-        # automatiquement certaines opérations sensibles (softmax, loss)
-        # en float32. GradScaler compense la perte de précision du
-        # gradient en float16 en le multipliant temporairement par un
-        # facteur, pour éviter qu'il ne s'annule silencieusement
-        # (underflow) avant d'être redivisé au moment de step().
-        # Aucun effet sur le résultat final -- uniquement sur la vitesse
-        # et l'empreinte mémoire, précieux vu le quota GPU limité.
+        # Mixed precision : sous autocast(), les convolutions/matmuls tournent en
+        # float16 (2x plus vite, moitié moins de mémoire) ; PyTorch garde les
+        # opérations sensibles (softmax, loss) en float32. GradScaler multiplie
+        # temporairement le gradient pour éviter son underflow en float16, puis
+        # le redivise avant step(). Pas d'effet sur le résultat final, seulement
+        # sur la vitesse et la mémoire (utile avec un quota GPU limité).
         with torch.autocast(device_type="cuda", enabled=use_amp):
             logits = model(x)
             if train and label_smoothing > 0:
@@ -134,7 +130,7 @@ def main():
                               "une chance de réduire le LR avant l'arrêt).")
     parser.add_argument("--resume", type=str, default=None, help="Chemin vers un checkpoint 'last' pour reprendre l'entraînement")
 
-    # --- Anti-overfitting (suite au diagnostic Run 1/3/4) ---
+    # --- Anti-overfitting ---
     parser.add_argument("--frames_per_video", type=int, default=None,
                          help="Sous-échantillonne N frames par vidéo, RE-tirées à chaque "
                               "epoch (train uniquement). Réduit la redondance frame->frame "
@@ -220,28 +216,20 @@ def main():
                          freeze_backbone=args.freeze_backbone).to(device)
 
     if args.gradual_unfreeze:
-        # Démarre tête seule (0 bloc backbone dégelé) ; le planning
-        # d'unfreeze est appliqué en tête de boucle d'epoch plus bas.
+       
         model.freeze_all_backbone()
         n_blocks = model.num_backbone_blocks()
         print(f"Gradual unfreeze actif : {n_blocks} blocs backbone, "
               f"warmup={args.warmup_epochs} epochs, +1 bloc / {args.unfreeze_every} epochs")
 
-    # Dataset déséquilibré (~3x plus de fake que de real) : on pondère la
-    # classe positive (label=1=fake) pour éviter que le modèle ne prédise
-    # "fake" par défaut. pos_weight = n_real / n_fake (compte sur le train
-    # uniquement, jamais sur val/test pour ne pas biaiser l'évaluation).
+    
     n_real = sum(1 for _, y, _ in train_set.samples if y == 0) if hasattr(train_set, "samples") else None
     if n_real is not None:
         n_fake = len(train_set) - n_real
         if args.pos_weight_mode == "standard":
             pos_weight = torch.tensor(n_real / max(n_fake, 1), device=device)
         elif args.pos_weight_mode == "inverse":
-            # Testé sur suggestion de l'encadrant : pondère "fake" plus
-            # fort au lieu de moins fort -- pousse le modèle à être plus
-            # agressif à détecter les fake, potentiellement au prix de la
-            # precision real. À comparer au "standard" sur les mêmes
-            # métriques (balanced_accuracy notamment).
+            
             pos_weight = torch.tensor(n_fake / max(n_real, 1), device=device)
         else:  # "none"
             pos_weight = None
@@ -250,20 +238,7 @@ def main():
     else:
         pos_weight = None
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
-    # AdamW (et non Adam) : le weight_decay y est un vrai découplage L2,
-    # contrairement à Adam où il se mélange à l'estimation du moment (bug
-    # connu, cf. papier "Decoupled Weight Decay Regularization"). C'était
-    # annoncé dans le dernier commit mais jamais réellement appliqué.
-    #
-    # LR discriminatif : la tête est initialisée aléatoirement (doit
-    # apprendre vite), le backbone est déjà pré-entraîné ImageNet (ne doit
-    # être qu'ajusté finement, pas réappris -> LR plus faible). On passe
-    # TOUS les paramètres à l'optimizer, même ceux actuellement gelés :
-    # un paramètre avec requires_grad=False n'accumule jamais de .grad,
-    # et AdamW/PyTorch ignore silencieusement les paramètres dont
-    # .grad is None à chaque step(). Ça permet au dégel progressif de
-    # simplement basculer requires_grad au fil des epochs SANS reconstruire
-    # l'optimizer (donc sans perdre les moments Adam déjà accumulés).
+   
     optimizer = torch.optim.AdamW(
         [
             {"params": model.head.parameters(), "lr": args.lr},
@@ -298,8 +273,7 @@ def main():
     for epoch in range(start_epoch, args.epochs + 1):
         t0 = time.time()
 
-        # Nouveau tirage de frames par vidéo pour cette epoch (no-op si
-        # --frames_per_video n'est pas utilisé).
+       
         train_set.resample()
 
         if args.gradual_unfreeze:

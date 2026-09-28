@@ -96,13 +96,10 @@ def main():
     def stratified_split(entries, val_frac, test_frac):
         """
         entries: liste de (path, label, method)
-        Calcule le split INDÉPENDAMMENT pour chaque groupe (label, method),
-        pour garantir que CHAQUE méthode (Deepfakes/Face2Face/FaceSwap/
-        NeuralTextures/youtube) soit représentée dans train/val/test dans
-        les bonnes proportions. Corrige un bug précédent où le split était
-        calculé globalement puis réappliqué dans l'ordre original des
-        entrées (non mélangé), ce qui faisait tomber des méthodes entières
-        dans un seul split.
+        Split calculé INDÉPENDAMMENT pour chaque groupe (label, method), pour
+        que chaque méthode (Deepfakes/Face2Face/FaceSwap/NeuralTextures/
+        youtube) soit représentée dans train/val/test dans les bonnes
+        proportions.
         """
         groups = {}
         for idx, (_path, label, method) in enumerate(entries):

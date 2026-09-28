@@ -64,7 +64,7 @@ def aggregate_by_video(labels, probs, video_ids):
 def compute_metrics(labels, probs, threshold=0.5):
     preds = (probs > threshold).astype(int)
     fpr, tpr, _ = roc_curve(labels, probs)
-    # Balanced accuracy et AUC-PR : demandés explicitement par l'encadrant,
+    # Balanced accuracy et AUC-PR 
     # utiles vu le déséquilibre 20/80 real/fake du test set -- une accuracy
     # brute peut être trompeuse dans ce contexte (un modèle qui prédit
     # toujours "fake" aurait déjà 80% d'accuracy).
@@ -133,8 +133,8 @@ def evaluate_checkpoint(checkpoint_path, data_frames_root, device, out_dir, batc
     print(f"  confusion_matrix (vidéo): {video_metrics['confusion_matrix']}")
 
     # Classification report standard sklearn (precision/recall/f1/support par
-    # classe + moyennes macro/weighted) -- format directement demandé par
-    # l'encadrant, en plus des métriques calculées à la main ci-dessus.
+    # classe + moyennes macro/weighted) 
+    # en plus des métriques calculées à la main ci-dessus.
     video_preds = (video_probs > 0.5).astype(int)
     report_str = classification_report(video_labels, video_preds,
                                         target_names=["real", "fake"], digits=4)
@@ -180,8 +180,8 @@ def main():
 
         # Ensembling : moyenne des probabilités des deux modèles au niveau
         # vidéo. Gratuit (aucun ré-entraînement, une seule passe d'inférence
-        # déjà faite pour chaque modèle) -- répond à l'objectif CDC #7
-        # (comparaison à un CNN classique) en allant un cran plus loin :
+        # déjà faite pour chaque modèle) --fait la
+        # comparaison à un CNN classique en allant un cran plus loin :
         # est-ce que combiner les deux fait mieux que chacun séparément ?
         # Suppose vl1 == vl2 (même test set, même ordre de vidéos) : vrai
         # ici car les deux modèles sont évalués sur le même dossier test/.

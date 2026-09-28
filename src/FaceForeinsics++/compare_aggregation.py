@@ -1,14 +1,12 @@
 """
 compare_aggregation.py
-------------------------
-Répond à la recommandation 5 de l'encadrant : compare 4 méthodes
-d'agrégation frame -> vidéo sur le VAL set (jamais le test), puis
-applique la meilleure UNE SEULE FOIS sur le TEST -- même logique
-méthodologique que threshold_tuning.py (choix sur val, résultat final
-sur test, pas l'inverse).
+----------------------
+Compare 4 méthodes d'agrégation frame -> vidéo sur le VAL set, puis applique
+la meilleure UNE SEULE FOIS sur le TEST (même logique que
+threshold_tuning.py : choix sur val, résultat final sur test).
 
-Aucun ré-entraînement nécessaire : réutilise les probabilités frame-level
-déjà produites par le modèle, seule l'étape d'agrégation change.
+Aucun ré-entraînement : réutilise les probabilités frame-level du modèle,
+seule l'agrégation change.
 
 Usage :
     python compare_aggregation.py --data_frames_root ../data_frames \

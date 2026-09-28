@@ -1,49 +1,37 @@
 """
-prepare_data.py (version Celeb-DF v2 — split global 80/10/10)
---------------------------------------
-Scanne le dataset Kaggle "Celeb-DF (v2)" déjà téléchargé et dézippé,
-sélectionne N vidéos réelles / fake, et construit un split
-TRAIN/VAL/TEST au niveau vidéo (pas frame) — même logique que pour FF++,
-pour éviter toute fuite de données entre splits.
+prepare_data_celebdfv2.py (Celeb-DF v2, split global 80/10/10)
+----------------------------------------------------
+Scanne le dataset Celeb-DF v2 dézippé, sélectionne N vidéos real / fake et
+construit un split TRAIN/VAL/TEST au niveau vidéo (pas frame) pour éviter
+toute fuite de données entre splits.
 
-Différences avec la version FF++ :
-  - Pas de sous-dossiers "méthode" pour les fakes : une seule source
-    (Celeb-synthesis).
-  - Deux dossiers de vidéos réelles : Celeb-real + YouTube-real.
-  - Fort déséquilibre de classes dans le dataset brut (~890 réelles vs
-    ~5639 fake) -> on sous-échantillonne les fake au lieu d'en manquer.
-  - Le dataset officiel fournit un split de test benchmark
-    (List_of_testing_videos.txt). Par défaut on le respecte (permet de
-    comparer ses résultats à la littérature) ; train/val sont ensuite
-    tirés du reste. Utilisez --no_official_test_split pour repasser à un
-    split aléatoire pur comme pour FF++.
+Choix spécifiques à Celeb-DF :
+  - Fakes : une seule source (Celeb-synthesis).
+  - Real : Celeb-real + YouTube-real.
+  - Fort déséquilibre du dataset brut (~890 real vs ~5639 fake) : on
+    sous-échantillonne les fakes.
+  - Test officiel (List_of_testing_videos.txt) respecté par défaut, pour
+    comparer aux résultats de la littérature ; train/val sont tirés du
+    reste. --no_official_test_split pour un split aléatoire pur.
 
---val_frac / --test_frac (NOUVEAU) : représentent maintenant des
-    fractions GLOBALES du dataset sélectionné (par défaut 0.10 chacune,
-    soit un split ~80/10/10, pour maximiser les données de train comme
-    demandé par l'encadrant). Quand le split de test officiel est utilisé,
-    sa taille est fixée par le fichier List_of_testing_videos.txt (donc
-    pas forcément exactement 10%) : le script calcule alors automatiquement
-    la fraction locale de --val_frac à appliquer sur le reste
-    (train+val) pour que le val final représente quand même ~10% du total
-    sélectionné. Les pourcentages réellement obtenus sont affichés à la
-    fin pour vérification. Si vous voulez un contrôle strict et exact du
-    80/10/10, utilisez --no_official_test_split.
+--val_frac / --test_frac : fractions GLOBALES du dataset sélectionné
+    (0.10 chacune par défaut). Avec le test officiel, sa taille est fixée
+    par le fichier : la fraction de val est alors recalculée sur le reste
+    pour viser ~10% du total. Les pourcentages réels sont affichés à la
+    fin. Pour un 80/10/10 exact, utiliser --no_official_test_split.
 
-Sortie : un fichier manifest.csv avec les colonnes
-    video_path, label, method, split
-label : 0 = real, 1 = fake
-method: "celeb-real" / "youtube-real" (real) ou "celeb-synthesis" (fake)
+Sortie : manifest.csv (video_path, label, method, split)
+    label : 0 = real, 1 = fake
+    method : celeb-real / youtube-real / celeb-synthesis
 
-Structure attendue en entrée (dataset Kaggle dézippé), à adapter avec
---root si l'arborescence diffère légèrement :
+Entrée attendue (adapter avec --root si besoin) :
     <root>/Celeb-real/*.mp4
     <root>/YouTube-real/*.mp4
     <root>/Celeb-synthesis/*.mp4
     <root>/List_of_testing_videos.txt   (optionnel mais recommandé)
 
 Usage:
-    python prepare_data.py --root /content/celeb_df_v2 \
+    python prepare_data_celebdfv2.py --root /content/celeb_df_v2 \
         --n_real 300 --n_fake 300 --val_frac 0.10 --test_frac 0.10 \
         --out ../manifest.csv
 """
@@ -65,12 +53,7 @@ def find_videos(root: Path, subdir: str):
 
 
 def load_official_test_set(root: Path):
-    """Parse List_of_testing_videos.txt. Le format officiel est
-    '<label> <chemin_relatif>' par ligne (ex: '1 Celeb-real/id0_0000.mp4'),
-    mais on ne se fie PAS au chiffre de label (les conventions varient
-    selon les copies/mirroirs) : on déduit le label du nom de dossier
-    dans le chemin lui-même, ce qui est robuste.
-    """
+    
     list_path = root / "List_of_testing_videos.txt"
     if not list_path.exists():
         return None
@@ -160,19 +143,13 @@ def main():
                   "(échantillon trop petit ?). Bascule sur un split aléatoire.")
             official_test_names = None
         else:
-            # La taille du test est fixée par le fichier officiel (pas
-            # forcément 10% exact). Pour quand même viser un val global de
-            # --val_frac (défaut 0.10) et donc un train proche de 80%, on
-            # convertit la fraction GLOBALE voulue en fraction LOCALE
-            # (relative à rest_items = train+val), en la bornant à [0, 1].
+           
             target_val_global = args.val_frac * total_n
             val_frac_local = 0.0
             if len(rest_items) > 0:
                 val_frac_local = min(1.0, max(0.0, target_val_global / len(rest_items)))
 
-            # Split train/val SÉPARÉMENT par classe (real / fake), puis on
-            # combine -> garantit que le ratio real:fake voulu est respecté
-            # dans train ET dans val, pas seulement en moyenne globale.
+            
             rest_real = [it for it in rest_items if it[1] == 0]
             rest_fake = [it for it in rest_items if it[1] == 1]
 
@@ -191,9 +168,7 @@ def main():
                     + [(p, l, m, "test") for p, l, m in test_items])
 
     if official_test_names is None:
-        # Idem : split train/val/test SÉPARÉMENT par classe, puis on combine.
-        # Ici --val_frac / --test_frac sont directement des fractions
-        # globales exactes -> 80/10/10 exact avec les défauts.
+        
         real_only = [it for it in all_items if it[1] == 0]
         fake_only = [it for it in all_items if it[1] == 1]
 

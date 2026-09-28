@@ -1,16 +1,13 @@
 """
 threshold_tuning.py
 ---------------------
-Répond à la recommandation 3 de l'encadrant : le seuil 0.5 n'est pas
-forcément optimal. Ce script :
   1. Calcule les probabilités du modèle sur le VAL set (jamais le test).
   2. Teste une grille de seuils (0.10 à 0.90) et calcule accuracy,
      macro-F1, recall/precision Fake pour chacun, au niveau vidéo.
   3. Sélectionne le meilleur seuil selon le critère choisi (--criterion).
   4. Applique CE seuil, UNE SEULE FOIS, sur le TEST set, pour le résultat
      final à présenter -- jamais l'inverse (choisir le seuil sur le test
-     serait un data leak méthodologique, souligné explicitement dans le
-     retour de l'encadrant).
+     serait un data leak méthodologique
 
 Usage :
     python threshold_tuning.py --data_frames_root ../data_frames \

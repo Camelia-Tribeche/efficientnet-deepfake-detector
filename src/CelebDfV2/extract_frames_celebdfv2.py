@@ -1,73 +1,30 @@
 """
-extract_frames.py (reprise via progress.csv + --device cpu)
-----------------------------------------------------------------
-STEP 1 de l'article (Pokroy & Egorov 2021) : on baisse la fréquence de la
-vidéo (on ne garde qu'une frame toutes les N), on détecte le visage avec
-MTCNN, on le recadre, et on sauvegarde chaque visage comme une image JPG.
+extract_frames.py
+-----------------
+STEP 1 (Pokroy & Egorov 2021) : on sous-échantillonne la vidéo (1 frame sur N),
+on détecte le visage avec MTCNN, on le recadre et on le sauvegarde en JPG.
 
-Chaque image de sortie est nommée :
-    <split>/<label>/<video_id>__f<frame_idx>.jpg
-(inchangé — compatible avec les frames déjà extraites précédemment).
+Sortie : <split>/<label>/<video_id>__f<frame_idx>.jpg
 
-REPRISE : fichier de progression, pas un scan du dossier de sortie
-    Un fichier <dst>/.progress.csv retient chaque vidéo déjà traitée avec
-    succès (split, label, video_id, n_faces), écrit ligne par ligne juste
-    APRÈS que ses frames aient été sauvegardées (jamais avant). Au
-    relancement, ces vidéos sont sautées automatiquement — qu'elles aient
-    produit 0 ou plusieurs visages (voir ci-dessous pourquoi 0 est aussi
-    marqué "fait").
+Reprise : <dst>/.progress.csv liste les vidéos déjà traitées
+    (split, label, video_id, n_faces), écrit après la sauvegarde des frames.
+    Au relancement elles sont sautées. --no_resume pour tout retraiter
+    (ex : si --frame_stride ou --image_size a changé).
+    Les anciennes lignes à 3 colonnes (sans n_faces) restent acceptées.
 
-    Pourquoi pas un scan de dossier (glob/iterdir) comme avant : sur
-    Google Drive, la liste d'un dossier contenant des dizaines de
-    milliers de fichiers s'est révélée peu fiable (listing parfois
-    incomplet). Un petit fichier CSV à lire est beaucoup plus sûr,
-    quelle que soit la taille du dossier de sortie.
+Vidéos à 0 visage : marquées "fait" (pas de retraitement automatique) mais
+    signalées par un avertissement, listées dans <dst>/zero_face_videos.txt
+    et comptées à part dans le résumé final. Si leur nombre est élevé ou
+    déséquilibré real/fake, ajuster --frame_stride / --max_frames_per_video
+    et relancer avec --no_resume.
 
-    Utilisez --no_resume pour ignorer le fichier de progression et tout
-    retraiter (ex: si vous avez changé --frame_stride ou --image_size).
-
-    Compatibilité : les anciennes lignes de .progress.csv à 3 colonnes
-    (split,label,video_id, sans n_faces — écrites par une version
-    antérieure de ce script, ou par backfill_progress.py) sont toujours
-    acceptées et traitées comme "déjà fait, nombre de visages inconnu".
-
-FIX (2024) — vidéos à 0 visage détecté :
-    Avant ce correctif, mark_done() était appelé même quand
-    extract_from_video() ne trouvait AUCUN visage (MTCNN échoue sur
-    certaines vidéos : mauvais éclairage, visage trop petit/de profil,
-    frame_stride qui tombe mal, etc.). Ces vidéos étaient donc marquées
-    "traitées" pour toujours, sans qu'on s'en rende compte, ce qui peut
-    silencieusement réduire (et déséquilibrer) le dataset final sans
-    aucun avertissement.
-    Maintenant :
-      - le nombre de visages trouvés est écrit dans .progress.csv
-        (colonne n_faces), donc on peut auditer après coup ;
-      - chaque vidéo à 0 visage affiche un avertissement immédiat ;
-      - la liste des vidéos à 0 visage est aussi dupliquée dans
-        <dst>/zero_face_videos.txt (une ligne "split,label,video_id" par
-        vidéo), pour repérage facile sans avoir à parser le CSV ;
-      - le résumé final compte séparément "vidéos traitées avec au moins
-        un visage" et "vidéos traitées mais à 0 visage (exclues du
-        dataset)", pour les runs précédents ET le run courant.
-    Ces vidéos restent marquées "fait" (on ne les retraite pas
-    automatiquement à chaque lancement, ce qui serait un gaspillage de
-    temps si le problème est intrinsèque à la vidéo) mais
-    on n'est plus dans le noir : si le compte de 0-visage est élevé ou
-    déséquilibré entre real/fake, on peut ajuster --frame_stride /
-    --max_frames_per_video et relancer avec --no_resume, ou éditer
-    .progress.csv / zero_face_videos.txt pour ne retraiter que ces
-    vidéos-là.
-
---device cpu : force l'exécution sur CPU, utile quand le quota GPU
-    gratuit (Colab/Kaggle) est épuisé. Plus lent, mais permet de
-    continuer à avancer sans attendre.
+--device cpu : force le CPU (utile quand le quota GPU Colab/Kaggle est épuisé).
 
 Usage:
     python extract_frames.py --manifest ../manifest.csv --dst ../data_frames \
         --frame_stride 30 --max_frames_per_video 15 --image_size 224 \
         --device cpu
 """
-
 import argparse
 import csv
 from pathlib import Path
@@ -115,10 +72,7 @@ def load_progress(progress_path: Path):
 
 
 def mark_done(progress_path: Path, key, n_faces: int):
-    """Ajoute une ligne au fichier de progression (écriture immédiate,
-    APRÈS que les frames aient été sauvegardées sur disque). Inclut
-    désormais le nombre de visages trouvés pour permettre l'audit des
-    vidéos à 0 visage plus tard."""
+    
     with open(progress_path, "a", newline="") as f:
         csv.writer(f).writerow((*key, n_faces))
 

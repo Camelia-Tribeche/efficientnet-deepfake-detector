@@ -1,21 +1,18 @@
 """
-extract_frames.py (avec reprise automatique)
------------------------------------------------
-Même logique que la version précédente (STEP 1 de l'article : baisser la
-fréquence de la vidéo, détecter+recadrer le visage, sauvegarder en JPG),
-mais avec deux ajouts pour gérer les interruptions (GPU quota Colab, etc.) :
+extract_frames.py
+-----------------
+STEP 1 de l'article : on sous-échantillonne la vidéo, on détecte et recadre
+le visage (MTCNN), puis on le sauvegarde en JPG. Avec reprise automatique
+en cas d'interruption (quota GPU Colab, etc.).
 
-1. REPRISE : un fichier <dst>/.progress.csv retient chaque vidéo déjà
-   traitée avec succès (split, label, video_id). Au relancement, ces
-   vidéos sont sautées automatiquement. La progression est écrite APRÈS
-   chaque vidéo (pas à la fin), donc rien n'est perdu si le script est
-   interrompu en cours de route.
+Reprise : <dst>/.progress.csv liste les vidéos déjà traitées
+    (split, label, video_id), écrit après CHAQUE vidéo, donc rien n'est
+    perdu si le script s'arrête. Au relancement, elles sont sautées.
 
-2. --device cpu : force l'exécution sur CPU, utile quand le quota GPU
-   gratuit de Colab est épuisé. C'est plus lent (MTCNN tourne moins vite),
-   mais ça continue de fonctionner sans bloquer le projet.
+--device cpu : force le CPU quand le quota GPU gratuit est épuisé
+    (plus lent, mais le travail continue).
 
-Usage (identique à avant, + reprise automatique) :
+Usage :
     python extract_frames.py --manifest ../manifest.csv --dst ../data_frames \
         --frame_stride 30 --max_frames_per_video 15 --image_size 224 \
         --device cpu

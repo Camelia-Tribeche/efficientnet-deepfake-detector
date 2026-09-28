@@ -43,14 +43,11 @@ class RandomBlackout:
 
 
 class RandomJPEGCompression:
-    """Réponse à la recommandation 6 de l'encadrant : contrairement à
-    GaussianBlur/GaussianNoise (des approximations), ceci ré-encode
-    VRAIMENT l'image en JPEG à une qualité aléatoire, puis la recharge --
-    ça reproduit les vrais artefacts en blocs DCT de la compression
-    (contrairement au flou/bruit gaussien, qui ne les imite qu'en surface).
-    Utile pour un modèle qui devra un jour traiter des vidéos venues
-    d'autres sources, avec des niveaux de compression différents de c23."""
-
+    """Ré-encode VRAIMENT l'image en JPEG à une qualité aléatoire, puis la
+    recharge : reproduit les vrais artefacts en blocs DCT de la compression,
+    que GaussianBlur/GaussianNoise n'imitent qu'en surface. Utile pour un
+    modèle qui devra traiter des vidéos d'autres sources, avec des niveaux
+    de compression différents de c23."""
     def __init__(self, p=0.3, quality_range=(30, 90)):
         self.p = p
         self.quality_range = quality_range
@@ -80,18 +77,16 @@ class RandomGaussianNoise:
 
 
 def build_transforms(image_size=224, train=True, grayscale=False, jpeg_compression=False):
+    
     """
     grayscale=True force TOUTES les images (train/val/test) en niveaux de
-    gris (répliqués sur 3 canaux pour rester compatible avec les backbones
-    pré-entraînés ImageNet). Sert à comparer RGB vs Grayscale (Q2 de
-    l'encadrant) à égalité de reste du pipeline.
-    Quand grayscale=True, l'augmentation aléatoire "10% grayscale" du train
-    est désactivée (elle n'aurait plus de sens : tout est déjà en gris).
+    gris, répliqués sur 3 canaux pour rester compatibles avec les backbones
+    ImageNet. Sert à comparer RGB vs grayscale, le reste du pipeline étant
+    identique. L'augmentation aléatoire "10% grayscale" du train est alors
+    désactivée (tout est déjà en gris).
 
-    jpeg_compression=True active RandomJPEGCompression sur le train
-    (recommandation 6 de l'encadrant) -- désactivé par défaut pour
-    pouvoir comparer avec/sans, comme demandé explicitement dans son
-    retour ("il faut comparer avec et sans chaque groupe d'augmentations").
+    jpeg_compression=True active RandomJPEGCompression sur le train.
+    Désactivé par défaut pour pouvoir comparer avec/sans.
     """
     # On garde la normalisation ImageNet même en niveaux de gris, car
     # l'image reste encodée sur 3 canaux (Grayscale num_output_channels=3)

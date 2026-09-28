@@ -2,7 +2,7 @@
 evaluate.py (version vidéo)
 -----------------------------
 Évalue un modèle entraîné sur le test set : d'abord au niveau frame, puis
-on agrège par vidéo (moyenne des probabilités = STEP 5 de l'article) pour
+on agrège par vidéo pour
 obtenir la métrique qui compte vraiment : la prédiction "cette vidéo
 est-elle un deepfake ?".
 
@@ -46,8 +46,7 @@ def get_frame_predictions(model, loader, device):
 
 
 def aggregate_by_video(labels, probs, video_ids):
-    """STEP 5 de l'article : moyenne des probabilités de toutes les frames
-    d'une même vidéo -> une prédiction par vidéo."""
+    
     per_video_probs = defaultdict(list)
     per_video_label = {}
     for label, prob, vid in zip(labels, probs, video_ids):

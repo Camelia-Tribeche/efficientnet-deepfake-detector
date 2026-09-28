@@ -1,19 +1,16 @@
 """
 cross_dataset_eval.py
------------------------
-Répond à la priorité 2 de l'encadrant : évaluation cross-dataset
-(le modèle a été entraîné sur FaceForensics++, ici on teste sur un
-dataset totalement différent, DFDC, jamais vu à l'entraînement).
+---------------------
+Évaluation cross-dataset : le modèle est entraîné sur FaceForensics++ et
+testé sur un dataset jamais vu (DFDC).
 
-Contrairement à un test isolé sur une seule vidéo, ce script évalue sur
-TOUTES les images real/fake disponibles dans le dossier fourni et calcule
-les mêmes métriques que sur le test FF++ (accuracy, balanced accuracy,
-precision/recall/F1, AUC-ROC, AUC-PR, matrice de confusion) -- directement
-comparables, pour objectiver la chute de performance en cross-dataset.
+Évalue sur TOUTES les images real/fake du dossier fourni, avec les mêmes
+métriques que le test FF++ (accuracy, balanced accuracy, precision/recall/F1,
+AUC-ROC, AUC-PR, matrice de confusion), pour mesurer directement la chute
+de performance.
 
-Attend un dossier organisé en <root>/real/*.png (ou .jpg) et
-<root>/fake/*.png -- c'est déjà le format du dataset DFDC téléchargé
-plus tôt (itamargr/dfdc-faces-of-the-train-sample).
+Entrée attendue : <root>/real/*.png (ou .jpg) et <root>/fake/*.png, le
+format du dataset DFDC itamargr/dfdc-faces-of-the-train-sample.
 
 Usage :
     python cross_dataset_eval.py --images_root /content/dfdc_sample/validation \
