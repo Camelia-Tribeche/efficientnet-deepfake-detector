@@ -5,13 +5,6 @@ K-fold stratifié AU NIVEAU VIDÉO (jamais frame-level) pour éviter la fuite
 train/val d'une CV frame par frame (val_loss 0.02-0.09 et ~99% d'accuracy
 dès les premières epochs = mémorisation de vidéos, pas généralisation).
 
-La CV ne corrige pas l'overfitting : elle mesure la VARIANCE du score selon
-le découpage. On réutilise la recette du meilleur entraînement simple
-(dégel progressif plafonné, LR discriminatif, batching video-aware, label
-smoothing). Si les folds donnent un val_loss proche de 0.02-0.09 malgré ces
-garde-fous, au lieu des ~0.24 de l'entraînement simple, c'est le signe d'une
-autre fuite, pas d'une meilleure méthode.
-
 test/ n'est JAMAIS inclus : seuls train/ et val/ sont regroupés puis
 re-découpés en K folds, pour garder un test intact pour evaluate.py.
 

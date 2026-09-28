@@ -7,7 +7,7 @@ Le split (train/val/test) a été décidé au niveau vidéo par prepare_data.py,
 donc ici on se contente de lire le bon dossier — aucun risque de fuite
 (deux frames de la même vidéo ne peuvent pas être dans deux splits).
 
-Augmentations (STEP 2 de l'article) : rotation, flips, blackout partiel,
+Augmentations  : rotation, flips, blackout partiel,
 bruit gaussien, flou léger, passage en niveaux de gris — appliquées
 uniquement sur le train.
 """
