@@ -1,0 +1,9 @@
+Django==5.1.*
+torch
+torchvision
+facenet-pytorch==2.5.3
+opencv-python-headless
+Pillow
+numpy
+python-dotenv
+mysqlclient

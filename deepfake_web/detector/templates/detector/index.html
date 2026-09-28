@@ -1,0 +1,226 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="fr" dir="ltr" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title data-i18n="page_title">Detecteur de Deepfakes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Arabic:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{% static 'detector/css/style.css' %}">
+</head>
+<body>
+
+<div class="scanlines-overlay" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="topbar__brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="22" height="22">
+        <rect x="3" y="3" width="8" height="2" fill="currentColor"/>
+        <rect x="3" y="3" width="2" height="8" fill="currentColor"/>
+        <rect x="21" y="3" width="8" height="2" fill="currentColor"/>
+        <rect x="27" y="3" width="2" height="8" fill="currentColor"/>
+        <rect x="3" y="27" width="8" height="2" fill="currentColor"/>
+        <rect x="3" y="21" width="2" height="8" fill="currentColor"/>
+        <rect x="21" y="27" width="8" height="2" fill="currentColor"/>
+        <rect x="27" y="21" width="2" height="8" fill="currentColor"/>
+        <circle cx="16" cy="16" r="4" fill="currentColor"/>
+      </svg>
+    </span>
+    <span class="brand-word" data-i18n="brand">VERITAS<span class="brand-word__accent">SCAN</span></span>
+  </div>
+  <div class="topbar__actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <button class="lang-btn" data-lang="fr" aria-pressed="true">FR</button>
+      <button class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+      <button class="lang-btn" data-lang="ar" aria-pressed="false">عربي</button>
+    </div>
+    <button class="icon-btn" id="theme-toggle" aria-label="Toggle theme" title="Theme">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
+        <circle cx="12" cy="12" r="4.2"/>
+        <path d="M12 2.5v2.4M12 19.1v2.4M4.2 4.2l1.7 1.7M18.1 18.1l1.7 1.7M2.5 12h2.4M19.1 12h2.4M4.2 19.8l1.7-1.7M18.1 5.9l1.7-1.7"/>
+      </svg>
+    </button>
+  </div>
+</header>
+
+<main class="stage">
+
+  <section class="intro">
+    <p class="intro__eyebrow" data-i18n="intro_eyebrow">Analyse video par apprentissage profond</p>
+    <h1 class="intro__title" data-i18n="intro_title">Cette video a-t-elle ete manipulee ?</h1>
+    <p class="intro__body" data-i18n="intro_body">Deposez un fichier video. Le systeme isole les visages, les fait passer dans un reseau de neurones entraine sur des milliers d'exemples reels et manipules, puis rend un verdict avec un niveau de confiance mesure.</p>
+
+    <div class="profile-select" role="group" aria-label="Detection profile">
+      <span class="profile-select__label" data-i18n="profile_label">Moteur de detection</span>
+      <div class="profile-select__options" id="profile-options">
+        <button class="profile-btn is-active" data-profile="faceforensics" type="button">
+          <span class="profile-btn__name">FaceForensics++</span>
+          <span class="profile-btn__meta" data-i18n="profile_ff_meta">3 modeles &middot; seuil 0.37</span>
+        </button>
+        <button class="profile-btn" data-profile="celebdf" type="button">
+          <span class="profile-btn__name">Celeb-DF v2</span>
+          <span class="profile-btn__meta" data-i18n="profile_celebdf_meta">2 modeles &middot; seuil 0.5</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <section class="viewport-wrap">
+    <div class="viewport" id="viewport">
+      <span class="corner corner--tl"></span>
+      <span class="corner corner--tr"></span>
+      <span class="corner corner--bl"></span>
+      <span class="corner corner--br"></span>
+
+      <div class="viewport__idle" id="viewport-idle">
+        <input type="file" id="file-input" accept="video/*" hidden>
+        <svg viewBox="0 0 48 48" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.4">
+          <rect x="6" y="12" width="28" height="24" rx="1.5"/>
+          <path d="M34 19l8-5v20l-8-5"/>
+        </svg>
+        <p class="viewport__drop-text" data-i18n="drop_text">Glissez une video ici, ou</p>
+        <button class="btn btn--primary" id="browse-btn" data-i18n="browse_btn">Choisir un fichier</button>
+        <p class="viewport__hint" data-i18n="drop_hint">MP4, MOV, WEBM &middot; 200 Mo max</p>
+      </div>
+
+      <video class="viewport__video" id="video-preview" playsinline muted loop hidden></video>
+
+      <div class="scan-sweep" id="scan-sweep" hidden></div>
+
+      <div class="viewport__status" id="viewport-status" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <p id="status-text" data-i18n="status_analyzing">Analyse des images en cours</p>
+      </div>
+    </div>
+
+    <div class="viewport-actions" id="viewport-actions" hidden>
+      <button class="btn btn--ghost" id="reset-btn" data-i18n="reset_btn">Nouvelle video</button>
+      <button class="btn btn--primary" id="analyze-btn" data-i18n="analyze_btn">Analyser cette video</button>
+    </div>
+
+    <p class="error-line" id="error-line" hidden></p>
+  </section>
+
+  <section class="results" id="results" hidden>
+
+    <div class="verdict-panel">
+      <div class="verdict-panel__main">
+        <span class="verdict-label" data-i18n="verdict_label">Verdict</span>
+        <div class="verdict-readout">
+          <span class="verdict-word" id="verdict-word">&mdash;</span>
+          <span class="verdict-confidence" id="verdict-confidence">&mdash;</span>
+        </div>
+        <div class="meter" aria-hidden="true">
+          <div class="meter__track">
+            <div class="meter__fill" id="meter-fill"></div>
+            <div class="meter__threshold" id="meter-threshold"></div>
+          </div>
+          <div class="meter__ticks">
+            <span data-i18n="meter_real">authentique</span>
+            <span data-i18n="meter_fake">manipulee</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="verdict-panel__sparkline">
+        <span class="readout-label" data-i18n="sparkline_label">Probabilite par image analysee</span>
+        <canvas id="sparkline" width="480" height="120"></canvas>
+      </div>
+    </div>
+
+    <div class="controls-row">
+      <div class="control">
+        <label for="threshold-slider" data-i18n="threshold_label">Seuil de decision</label>
+        <div class="control__row">
+          <input type="range" id="threshold-slider" min="0.1" max="0.9" step="0.01" value="0.37">
+          <span class="readout" id="threshold-value">0.37</span>
+        </div>
+        <p class="control__note" data-i18n="threshold_note">Seuil optimal mesure sur ce modele. Le deplacer rejoue le verdict sans relancer l'analyse.</p>
+      </div>
+    </div>
+
+    <div class="detail-grid">
+      <div class="detail-card">
+        <span class="detail-card__label" data-i18n="detail_models">Modele(s) utilise(s)</span>
+        <span class="detail-card__value" id="detail-models">&mdash;</span>
+      </div>
+      <div class="detail-card">
+        <span class="detail-card__label" data-i18n="detail_frames">Images analysees</span>
+        <span class="detail-card__value" id="detail-frames">&mdash;</span>
+      </div>
+      <div class="detail-card">
+        <span class="detail-card__label" data-i18n="detail_faces">Visages detectes</span>
+        <span class="detail-card__value" id="detail-faces">&mdash;</span>
+      </div>
+      <div class="detail-card">
+        <span class="detail-card__label" data-i18n="detail_aggregation">Agregation</span>
+        <span class="detail-card__value" id="detail-aggregation">&mdash;</span>
+      </div>
+    </div>
+
+    <div class="per-model" id="per-model-panel" hidden>
+      <span class="readout-label" data-i18n="per_model_label">Detail par modele</span>
+      <div class="per-model__list" id="per-model-list"></div>
+    </div>
+
+    <div class="results-actions">
+      <button class="btn btn--ghost" id="download-report-btn" data-i18n="download_btn">Telecharger le rapport (JSON)</button>
+    </div>
+  </section>
+
+  <section class="how-it-works">
+    <h2 class="section-title" data-i18n="how_title">Comment ca fonctionne</h2>
+    <ol class="steps">
+      <li class="step">
+        <span class="step__number">01</span>
+        <h3 data-i18n="step1_title">Extraction des visages</h3>
+        <p data-i18n="step1_body">Un detecteur de visages (MTCNN) isole et recadre le visage present sur plusieurs images reparties dans la video.</p>
+      </li>
+      <li class="step">
+        <span class="step__number">02</span>
+        <h3 data-i18n="step2_title">Classification</h3>
+        <p data-i18n="step2_body">Chaque visage est analyse par un reseau de neurones (EfficientNet-B0, entraine par transfer learning) qui estime une probabilite de manipulation.</p>
+      </li>
+      <li class="step">
+        <span class="step__number">03</span>
+        <h3 data-i18n="step3_title">Verdict agrege</h3>
+        <p data-i18n="step3_body">Les probabilites de toutes les images sont combinees en une seule decision, comparee a un seuil optimise pour donner le verdict final.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="history-section">
+    <h2 class="section-title" data-i18n="history_title">Historique des analyses</h2>
+    <div class="history-table-wrap">
+      <table class="history-table">
+        <thead>
+          <tr>
+            <th data-i18n="history_col_video">Video</th>
+            <th data-i18n="history_col_verdict">Verdict</th>
+            <th data-i18n="history_col_confidence">Confiance</th>
+            <th data-i18n="history_col_frames">Images</th>
+            <th data-i18n="history_col_date">Date</th>
+          </tr>
+        </thead>
+        <tbody id="history-body">
+          <tr class="history-empty">
+            <td colspan="5" data-i18n="history_empty">Aucune analyse pour le moment.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<footer class="footer">
+  <p data-i18n="footer_disclaimer">Outil d'aide a la decision base sur l'apprentissage automatique. Un verdict ne constitue pas une preuve formelle d'authenticite ou de manipulation.</p>
+</footer>
+
+<script src="{% static 'detector/js/i18n.js' %}"></script>
+<script src="{% static 'detector/js/app.js' %}"></script>
+</body>
+</html>
