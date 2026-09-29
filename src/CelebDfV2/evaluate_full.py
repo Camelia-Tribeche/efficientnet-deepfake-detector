@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-#!/usr/bin/env python3
 """
 Full evaluation: threshold sweep on VAL -> apply chosen threshold to TEST.
 
@@ -217,6 +216,7 @@ def main():
     results["test"] = report("test", test_labels, test_prob, threshold)
 
     if args.output_json:
+        Path(args.output_json).parent.mkdir(parents=True, exist_ok=True)
         with open(args.output_json, "w") as f:
             json.dump(results, f, indent=2)
         print(f"\nSaved results to {args.output_json}")
