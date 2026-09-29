@@ -113,7 +113,11 @@ MODELS_DIR = BASE_DIR / "models"
 MODEL_PROFILES = {
     "faceforensics": {
         "label": "FaceForensics++ (multi-dataset)",
+        # Seuil optimal mesure sur validation pour EfficientNet-B0 multi-dataset.
         "default_threshold": 0.37,
+        # Memes parametres d'extraction qu'a l'entrainement FF++.
+        "frame_stride": 15,
+        "max_frames": 25,
         "checkpoints": [
             {"path": MODELS_DIR / "effnet_b0_multidataset.pt", "display_name": "EfficientNet-B0 (RGB)"},
             {"path": MODELS_DIR / "resnet18_multidataset.pt", "display_name": "ResNet18 (RGB)"},
@@ -122,7 +126,12 @@ MODEL_PROFILES = {
     },
     "celebdf": {
         "label": "Celeb-DF v2",
-        "default_threshold": 0.5,
+        # Valeur intermediaire entre les seuils optimaux mesures sur validation
+        # pour les deux modeles (0.12 EfficientNet-B0 RGB, 0.15 ResNet18 gris).
+        "default_threshold": 0.13,
+        # Memes parametres d'extraction qu'a l'entrainement Celeb-DF.
+        "frame_stride": 30,
+        "max_frames": 15,
         "checkpoints": [
             {"path": MODELS_DIR / "effnet_b0_celebdf.pt", "display_name": "EfficientNet-B0 (RGB)"},
             {"path": MODELS_DIR / "resnet18_celebdf_gray.pt", "display_name": "ResNet18 (gris)"},

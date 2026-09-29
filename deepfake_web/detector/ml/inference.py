@@ -11,8 +11,8 @@ Deux profils sont disponibles (voir settings.MODEL_PROFILES) :
   - "faceforensics" : ensemble a 3 modeles entraines sur FaceForensics++
     enrichi de DFDC. Seuil optimal mesure : 0.37.
   - "celebdf"        : ensemble a 2 modeles entraines sur Celeb-DF v2.
-    Seuil non finement optimise (0.5 par defaut, pas de recherche de
-    seuil menee sur ce profil a ce jour).
+    Seuil par defaut 0.13, entre les seuils optimaux des deux modeles
+    (0.12 et 0.15), non optimise specifiquement pour l'ensemble.
 
 Le seuil n'affecte que le VERDICT, jamais la probabilite brute retournee :
 le frontend peut donc rejouer le verdict pour un autre seuil sans
@@ -133,12 +133,15 @@ def _crop_face(mtcnn, frame_rgb, margin=0.2):
 
 
 def analyze_video(video_path, profile=None, aggregation="mean",
-                   frame_stride=FRAME_STRIDE, max_frames=MAX_FRAMES):
+                   frame_stride=None, max_frames=None):
     """Retourne un dict avec les probabilites par modele, l'ensemble, et le
     sparkline par frame, pour le profil demande. Ne calcule AUCUN verdict
     ici -- le seuil est applique cote appelant puis rejouable cote
     frontend sans re-analyse."""
     profile = profile or settings.DEFAULT_PROFILE
+    cfg = settings.MODEL_PROFILES[profile]
+    frame_stride = frame_stride or cfg.get("frame_stride", FRAME_STRIDE)
+    max_frames = max_frames or cfg.get("max_frames", MAX_FRAMES)
     models_list, mtcnn, device = get_models(profile)
 
     cap = cv2.VideoCapture(str(video_path))
