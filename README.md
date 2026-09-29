@@ -181,7 +181,7 @@ Voir [`deepfake_web/README.md`](deepfake_web/README.md) pour les instructions d'
 
 ## ⚙️ Installation et utilisation
 
-### Pipeline d'entraînement
+### Prérequis
 
 ```bash
 git clone <url-du-depot>
@@ -190,42 +190,86 @@ pip install -r requirements.txt
 pip install facenet-pytorch==2.5.3   # version épinglée, requise
 ```
 
-**1. Préparer les données**
-```bash
-python src/prepare_data.py --raw_data_dir /chemin/vers/FaceForensics++ --out manifest.csv
-python src/extract_frames.py --manifest manifest.csv --dst data_frames --frame_stride 15 --max_frames_per_video 25
-python src/redistribute_frames.py --data_frames_root data_frames --identity_aware
-```
+### Pipeline FaceForensics++ (notebook)
 
-**2. Entraîner un modèle**
+Le pipeline FaceForensics++ est exécuté via le notebook [`notebooks/faceforeinsics++_pipeline.ipynb`](notebooks/faceforeinsics++_pipeline.ipynb), conçu pour tourner sur Kaggle (GPU). Il regroupe dans un seul notebook les étapes équivalentes aux scripts CLI de `src/FaceForensics++/` : préparation du manifest, extraction des visages (MTCNN), correction du split identity-aware, entraînement (EfficientNet-B0 / ResNet18), enrichissement multi-dataset (DFDC), optimisation du seuil de décision, ensembling et évaluation finale sur test.
+
+Ouvrir le notebook sur Kaggle, attacher les datasets d'entrée nécessaires, et exécuter les cellules dans l'ordre.
+
+Les scripts individuels restent disponibles dans `src/FaceForensics++/` et peuvent aussi être exécutés en ligne de commande, par exemple :
+
 ```bash
-python src/train.py \
+python src/FaceForensics++/prepare_data.py --raw_data_dir /chemin/vers/FaceForensics++ --out manifest.csv
+python src/FaceForensics++/extract_frames.py --manifest manifest.csv --dst data_frames --frame_stride 15 --max_frames_per_video 25
+python src/FaceForensics++/redistribute_frames.py --data_frames_root data_frames --identity_aware
+
+python src/FaceForensics++/train.py \
     --data_frames_root data_frames --model efficientnet_b0 \
     --video_aware_batches --gradual_unfreeze \
     --warmup_epochs 2 --unfreeze_every 3 --max_unfrozen_blocks 4 --backbone_lr_mult 0.1 \
     --label_smoothing 0.05 --lr 1e-4 --dropout 0.5 --weight_decay 1e-4 \
     --patience 20 --epochs 500 \
     --out outputs/effnet_b0.pt
+
+python src/FaceForensics++/evaluate.py --data_frames_root data_frames --checkpoint outputs/effnet_b0.pt
+python src/FaceForensics++/threshold_tuning.py --data_frames_root data_frames --checkpoint outputs/effnet_b0.pt
+python src/FaceForensics++/predict_video.py --checkpoint outputs/effnet_b0.pt --video ma_video.mp4
 ```
 
-**3. Évaluer**
-```bash
-python src/evaluate.py --data_frames_root data_frames --checkpoint outputs/effnet_b0.pt
-python src/threshold_tuning.py --data_frames_root data_frames --checkpoint outputs/effnet_b0.pt
-```
-
-**4. Tester sur une vidéo réelle**
-```bash
-python src/predict_video.py --checkpoint outputs/effnet_b0.pt --video ma_video.mp4
-```
 ### Pipeline Celeb-DF (notebook)
 
-Contrairement au pipeline FaceForensics++ (scripts CLI séparés), le pipeline Celeb-DF est exécuté via le notebook [`celebdf_pipeline.ipynb`](celebdf_pipeline.ipynb), conçu pour tourner sur Kaggle (GPU). Il regroupe dans un seul notebook les étapes équivalentes : préparation du manifest avec split identity-aware, extraction des visages (MTCNN), entraînement (EfficientNet-B0 / ResNet18), réglage du seuil de décision sur validation, puis évaluation finale sur test.
+Le pipeline Celeb-DF est exécuté via le notebook [`notebooks/celebdf_pipeline.ipynb`](notebooks/celebdf_pipeline.ipynb), conçu pour tourner sur Kaggle (GPU). Il regroupe dans un seul notebook les étapes équivalentes aux scripts CLI de `src/CelebDfV2/` : préparation du manifest, extraction des visages (MTCNN), audit et correction de la fuite d'identité (split identity-aware), entraînement (EfficientNet-B0 / ResNet18), réglage du seuil de décision sur validation, puis évaluation finale sur test.
 
 Les jeux de frames déjà extraits (post-correction du split) sont disponibles directement sur Kaggle pour éviter de refaire l'extraction :
 👉 https://www.kaggle.com/datasets/aichiafaf/celebdf-frames-clean-split
 
-Ouvrir le notebook sur Kaggle, attacher ce dataset en entrée, et exécuter les cellules dans l'ordre. 
+Ouvrir le notebook sur Kaggle, attacher ce dataset en entrée, et exécuter les cellules dans l'ordre.
+
+Les scripts individuels restent disponibles dans `src/CelebDfV2/` et peuvent aussi être exécutés en ligne de commande, par exemple :
+
+```bash
+# 1. Construire le manifest depuis Celeb-DF v2 brut (split naïf, corrigé à l'étape 3)
+python src/CelebDfV2/prepare_data_celebdfv2.py \
+    --root /chemin/vers/celeb-df-v2 \
+    --n_real 10000 --n_fake 10000 \
+    --val_frac 0.10 --test_frac 0.10 \
+    --no_official_test_split \
+    --seed 42 \
+    --out manifest_celebdf_raw.csv
+
+# 2. Extraire les visages (MTCNN)
+python src/CelebDfV2/extract_frames_celebdfv2.py \
+    --manifest manifest_celebdf_raw.csv \
+    --dst data_frames_celebdf_raw \
+    --frame_stride 30 --max_frames_per_video 15 --image_size 224 \
+    --device auto
+
+# 3. Corriger la fuite d'identité (union-find, split identity-aware)
+python src/CelebDfV2/redistribute_frames_celebdf.py \
+    --src data_frames_celebdf_raw --dst data_frames_celebdf_clean \
+    --manifest_in manifest_celebdf_raw.csv --manifest_out manifest_celebdf_clean.csv \
+    --val_frac 0.10 --test_frac 0.10 --seed 42
+
+# 4. Entraîner un modèle
+python src/CelebDfV2/train.py \
+    --data_frames_root data_frames_celebdf_clean --model efficientnet_b0 \
+    --video_aware_batches --gradual_unfreeze \
+    --warmup_epochs 2 --unfreeze_every 3 --max_unfrozen_blocks 4 --backbone_lr_mult 0.1 \
+    --label_smoothing 0.05 --lr 1e-4 --dropout 0.5 --weight_decay 1e-4 --batch_size 32 --seed 42 \
+    --pos_weight_mode standard \
+    --patience 20 --scheduler_patience 4 --epochs 500 \
+    --out outputs/effnet_b0_celebdf.pt
+
+# 5. Évaluer : balayage de seuil sur val (macro-F1), application unique sur test
+python src/CelebDfV2/evaluate_full.py \
+    --checkpoint outputs/effnet_b0_celebdf.pt \
+    --data-root data_frames_celebdf_clean \
+    --src-dir src/CelebDfV2 \
+    --batch-size 32 \
+    --criterion macro_f1 --min_precision_fake 0.0 \
+    --t-min 0.10 --t-max 0.90 --t-step 0.01 \
+    --output-json outputs/effnet_b0_celebdf_eval.json
+```
 
 ### Interface web
 
@@ -239,8 +283,6 @@ python manage.py runserver
 ```
 
 Ouvrir **http://127.0.0.1:8000/** — les checkpoints déjà présents dans `deepfake_web/models/` sont détectés automatiquement.
-
----
 
 ## 📈 Résultats détaillés
 
