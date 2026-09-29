@@ -1,4 +1,4 @@
-
+#!/usr/bin/env python3
 """
 Full evaluation: threshold sweep on VAL -> apply chosen threshold to TEST.
 
@@ -76,7 +76,15 @@ def run_inference(split_name, model, ckpt, args, device):
     )
     loader = DataLoader(ds, batch_size=args.batch_size, shuffle=False,
                         num_workers=args.num_workers, pin_memory=(device.type == "cuda"))
-    print(f"{split_name}: {len(ds)} frames, {len(ds.by_video)} videos")
+    n_videos = None
+    for attr in ("by_video", "video_ids", "videos", "video_to_indices"):
+        if hasattr(ds, attr):
+            n_videos = len(getattr(ds, attr))
+            break
+    if n_videos is not None:
+        print(f"{split_name}: {len(ds)} frames, {n_videos} videos")
+    else:
+        print(f"{split_name}: {len(ds)} frames")
 
     per_video_probs = defaultdict(list)
     video_true = {}
