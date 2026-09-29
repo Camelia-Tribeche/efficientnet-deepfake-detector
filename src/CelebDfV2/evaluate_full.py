@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
+#!/usr/bin/env python3
 """
 Full evaluation: threshold sweep on VAL -> apply chosen threshold to TEST.
+
+Threshold selection matches threshold_tuning.py: same metrics per candidate
+threshold, same --criterion choices, same --min_precision_fake floor, and
+the same default 0.10-0.90 / step 0.01 grid.
 
 Example (Kaggle):
     python evaluate_full.py \
         --checkpoint "/kaggle/input/.../efficientnetb0_final (3).pt" \
         --data-root  "/kaggle/input/.../data_frames_celebdf_clean" \
-        --src-dir    /kaggle/working/efficientnet-deepfake-detector/src
+        --src-dir    /kaggle/working/efficientnet-deepfake-detector/src \
+        --criterion macro_f1
 
 Use a fixed threshold instead of sweeping:
     python evaluate_full.py ... --threshold 0.75
@@ -43,9 +49,17 @@ def parse_args():
     p.add_argument("--num-workers", type=int, default=2)
     p.add_argument("--threshold", type=float, default=None,
                    help="Fixed threshold. If omitted, it is chosen by sweeping on val.")
+    p.add_argument("--criterion", type=str, default="macro_f1",
+                   choices=["accuracy", "macro_f1", "recall_fake", "balanced_accuracy"],
+                   help="Metric to maximize on VAL when choosing the threshold "
+                        "(ignored if --threshold is given).")
+    p.add_argument("--min_precision_fake", type=float, default=0.0,
+                   help="If --criterion=recall_fake, ignore thresholds whose fake "
+                        "precision falls below this floor (avoids picking a threshold "
+                        "that maximizes recall at the cost of all precision).")
     p.add_argument("--t-min", type=float, default=0.10)
-    p.add_argument("--t-max", type=float, default=0.95)
-    p.add_argument("--t-step", type=float, default=0.05)
+    p.add_argument("--t-max", type=float, default=0.90)
+    p.add_argument("--t-step", type=float, default=0.01)
     p.add_argument("--output-json", default=None, help="Optional path to save results as JSON")
     return p.parse_args()
 
@@ -101,27 +115,53 @@ def run_inference(split_name, model, ckpt, args, device):
     return video_prob, video_labels, vids_sorted
 
 
+def metrics_at_threshold(labels, probs, threshold):
+    """Same metric set/definitions as threshold_tuning.py's metrics_at_threshold."""
+    preds = (probs >= threshold).astype(int)
+    return {
+        "threshold": threshold,
+        "accuracy": accuracy_score(labels, preds),
+        "balanced_accuracy": (
+            recall_score(labels, preds, pos_label=0, zero_division=0)
+            + recall_score(labels, preds, pos_label=1, zero_division=0)
+        ) / 2,
+        "macro_f1": f1_score(labels, preds, average="macro", zero_division=0),
+        "recall_fake": recall_score(labels, preds, pos_label=1, zero_division=0),
+        "precision_fake": precision_score(labels, preds, pos_label=1, zero_division=0),
+        "recall_real": recall_score(labels, preds, pos_label=0, zero_division=0),
+        "precision_real": precision_score(labels, preds, pos_label=0, zero_division=0),
+    }
+
+
 def sweep_threshold(val_prob, val_labels, args):
+    thresholds = np.arange(args.t_min, args.t_max + 1e-9, args.t_step)
+    results = [metrics_at_threshold(val_labels, val_prob, float(t)) for t in thresholds]
+
     print("\n" + "=" * 70)
-    print("THRESHOLD SWEEP ON VAL (video-level)")
+    print(f"THRESHOLD SWEEP ON VAL (video-level, {len(val_labels)} videos)")
     print("=" * 70)
-    print(f"{'thresh':>7} {'acc':>7} {'macroF1':>8} {'recall_fake':>12} {'prec_fake':>10} {'recall_real':>12}")
+    print(f"{'seuil':<8}{'accuracy':<10}{'bal_acc':<10}{'macro_f1':<10}"
+          f"{'recall_F':<10}{'prec_F':<10}{'recall_R':<10}{'prec_R':<10}")
+    for r in results:
+        print(f"{r['threshold']:<8.2f}{r['accuracy']:<10.4f}{r['balanced_accuracy']:<10.4f}"
+              f"{r['macro_f1']:<10.4f}{r['recall_fake']:<10.4f}{r['precision_fake']:<10.4f}"
+              f"{r['recall_real']:<10.4f}{r['precision_real']:<10.4f}")
 
-    best_t, best_f1 = 0.5, -1.0
-    for t in np.arange(args.t_min, args.t_max + 1e-9, args.t_step):
-        preds = (val_prob >= t).astype(int)
-        acc = accuracy_score(val_labels, preds)
-        f1m = f1_score(val_labels, preds, average="macro")
-        rec_f = recall_score(val_labels, preds, pos_label=1, zero_division=0)
-        prec_f = precision_score(val_labels, preds, pos_label=1, zero_division=0)
-        rec_r = recall_score(val_labels, preds, pos_label=0, zero_division=0)
-        marker = ""
-        if f1m > best_f1:
-            best_f1, best_t, marker = f1m, float(t), "  <-- best so far"
-        print(f"{t:7.2f} {acc:7.4f} {f1m:8.4f} {rec_f:12.4f} {prec_f:10.4f} {rec_r:12.4f}{marker}")
+    if args.criterion == "recall_fake":
+        candidates = [r for r in results if r["precision_fake"] >= args.min_precision_fake]
+        if not candidates:
+            print(f"[!] No threshold meets precision_fake >= {args.min_precision_fake}, "
+                  f"falling back to all thresholds.")
+            candidates = results
+    else:
+        candidates = results
 
-    print(f"\nChosen threshold (max macro-F1 on val): {best_t:.2f}")
-    return best_t
+    best = max(candidates, key=lambda r: r[args.criterion])
+    default_val = metrics_at_threshold(val_labels, val_prob, 0.5)[args.criterion]
+    print(f"\nBest threshold by '{args.criterion}' (on VAL): {best['threshold']:.2f}")
+    print(f"  -> {args.criterion} = {best[args.criterion]:.4f} (vs 0.5000 -> "
+          f"{args.criterion} = {default_val:.4f})")
+    return best["threshold"]
 
 
 def report(split, labels, prob, threshold):
